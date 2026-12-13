@@ -4,8 +4,8 @@
 homebrew-enabled PS5 consoles.**
 
 > [!WARNING]
-> **Work in progress: nothing to play yet.** The build pipeline is in place; the PS5 runtime is being ported
-> ([docs/PORTING.md](docs/PORTING.md)).
+> **Work in progress.** The game runs on the console in 4K, but expect bugs. Details of the port are in
+> [docs/PORTING.md](docs/PORTING.md).
 
 > [!IMPORTANT]
 > **Bring your own files.** The app contains none of the game's files: no XEX, textures, audio or generated code.
@@ -19,17 +19,36 @@ The Xbox 360 game's code is translated into C++ ahead of time and compiled for t
 [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), and on reKing's PS5 pieces: RADV (Mesa's Vulkan driver)
 built for the PS5 by reUndr-ps5's toolchain, presented on VideoOut.
 
-## Requirements (once it runs)
+## Requirements
 
 - A PS5 that runs homebrew, with [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) and an FTP server.
 - The game's extracted XBLA files (`default.xex` and the rest of the package's contents).
 
-## Install (once it runs)
+## Install
 
 1. Copy the `PPSA99070` folder from the release zip to `/data/homebrew/` on the console. The **reEye** tile appears
    after about 30 seconds.
 2. Copy the game's extracted files to `/data/reeye/game/`.
 3. Start the tile.
+
+## Settings
+
+Settings go in `/data/reeye/ge.toml` (create it over FTP), one `name = value` per line. They apply at the next start.
+The defaults on the PS5:
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `resolution_scale` | `3` | The game draws at 1280x720 times this: 3 is 3840x2160 (4K), 2 is 2560x1440, 1 is the 360's own 720p. |
+| `ps5_output_height` | `2160` | The picture sent to the TV: `2160`, `1440` or `1080` (16:9; the PS5 scales it to your TV). |
+| `ge_look_upright` | `true` | Sets the game's Look Up/Down option to Upright (push up to look up). `false` leaves the game's own setting. |
+| `async_shader_compilation` | `false` | `true` compiles shaders in the background (frames that need one are skipped). |
+
+For example, if 4K is too slow:
+
+```toml
+resolution_scale = 2
+ps5_output_height = 1440
+```
 
 ## For developers
 

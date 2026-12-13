@@ -177,7 +177,17 @@
    r28.u32 = 0x82420239u;
    r11.u32 = 0x82000000u;
    ge_cont_8209F5F4(*ctx, base);
-@@ -711,6 +752,7 @@
+@@ -687,6 +728,9 @@
+ // user-facing sensitivity multiplier is ge_mouse_sens (defined below).
+ REXCVAR_DEFINE_BOOL(ge_invert_x, false, "Input", "Invert mouse X (horizontal) look");
+ REXCVAR_DEFINE_BOOL(ge_invert_y, false, "Input", "Invert mouse Y (vertical) look");
++REXCVAR_DEFINE_BOOL(ge_look_upright, true, "Input",
++                    "Set the game's Look Up/Down option to Upright (pushing up looks up) when its settings "
++                    "are loaded and at the first mission; false leaves the game's own setting");
+ REXCVAR_DEFINE_BOOL(ge_disable_autoaim, true, "Input",
+                     "Disable auto-aim and look-ahead while mouse-look is on");
+ REXCVAR_DEFINE_DOUBLE(ge_menu_sensitivity, 1.0, "Input",
+@@ -711,6 +755,7 @@
  // act on the game/menu -- the menu only listens for the capture.
  std::atomic<bool> g_rebind_capturing{false};
  
@@ -185,7 +195,7 @@
  // Cursor-capture state (touched from the mouse thread + SetMouselookSuppressed).
  HWND g_game_hwnd = nullptr;
  HCURSOR g_arrow_cursor = nullptr;
-@@ -851,6 +893,16 @@
+@@ -851,6 +896,16 @@
    }
  }
  
@@ -202,7 +212,66 @@
  int ge_take_mouse_dx() { return g_mouse_dx.exchange(0, std::memory_order_relaxed); }
  int ge_take_mouse_dy() { return g_mouse_dy.exchange(0, std::memory_order_relaxed); }
  }  // namespace
-@@ -1199,8 +1251,8 @@
+@@ -910,6 +965,7 @@
+ constexpr uint32_t GE_OFF_AIM_MODE  = 0x22Cu;       // aim-mode (1 = aiming)
+ constexpr uint32_t GE_OFF_AIM_MULT  = 0x11ACu;      // aim-turn multiplier (slows when zoomed)
+ enum GESettingFlag {
++  GE_SET_LookUpright = 0x8,  // Look Up/Down: Upright (clear = Reversed)
+   GE_SET_AutoAim   = 0x10,
+   GE_SET_LookAhead = 0x80,
+ };
+@@ -1181,6 +1237,43 @@
+ void ge_mouse_camera(uint8_t* base);  // defined above
+ void ge_apply_ce_data_patches(uint8_t* base);  // ge_ce_patches.cpp
+ 
++// Look Up/Down defaults to Upright (ge_look_upright). The game keeps it in bit 0x8 of its settings
++// word. The bit is set:
++//  - when the settings block appears or moves (pointer change);
++//  - when the word is rewritten as a whole (bits other than LookUpright / AutoAim / LookAhead change:
++//    a profile or defaults load), since that can bring Reversed back;
++//  - once more when the first player struct appears (the first mission), in case a load rewrote
++//    only this bit.
++// A change of this bit alone is the player using the option, and is kept from then on.
++static void ge_default_look_upright(uint8_t* base) {
++  if (!REXCVAR_GET(ge_look_upright)) return;
++  static uint32_t seen_ptr = 0, seen_word = 0;
++  static bool first_mission_done = false;
++  const uint32_t sp = LD32(base, GE_SETTINGS_PTR);
++  if (!sp) return;
++  const uint32_t sva = sp + GE_SETTINGS_BITS;
++  const uint32_t word = LD32(base, sva);
++  constexpr uint32_t kOptionBits = GE_SET_LookUpright | GE_SET_AutoAim | GE_SET_LookAhead;
++  const char* why = nullptr;
++  if (sp != seen_ptr) {
++    why = "settings loaded";
++  } else if ((word ^ seen_word) & ~kOptionBits) {
++    why = "settings rewritten";
++  } else if (!first_mission_done && LD32(base, GE_PLAYER_PTR)) {
++    why = "first mission";
++  }
++  if (!first_mission_done && LD32(base, GE_PLAYER_PTR)) first_mission_done = true;
++  uint32_t now = word;
++  if (why && !(word & GE_SET_LookUpright)) {
++    now = word | GE_SET_LookUpright;
++    ST32(base, sva, now);
++    REXKRNL_INFO("reEye: Look Up/Down set to Upright ({}; settings {:#x}: {:#x} -> {:#x})", why, sp,
++                 word, now);
++  }
++  seen_ptr = sp;
++  seen_word = now;
++}
++
+ void ge_inject_keyboard(PPCRegister& /*r11*/) {
+   PPCContext* ctx; uint8_t* base; getcb(ctx, base); (void)ctx;
+ 
+@@ -1194,13 +1287,15 @@
+     REXKRNL_INFO("GECE community data bug-fixes applied");
+   }
+ 
++  ge_default_look_upright(base);
++
+   // Rebind capture: the menu is listening for a key to bind. Swallow ALL slot-0
+   // controller input (buttons, triggers, both sticks) so the key/button being
    // bound doesn't also drive the game, and skip keyboard injection + mouse-look.
    if (g_rebind_capturing.load(std::memory_order_relaxed)) {
      ST16(base, GE_PAD0 + 0, 0);   // buttons
@@ -213,7 +282,7 @@
      ST16(base, GE_PAD0 + 4, 0);   // LX
      ST16(base, GE_PAD0 + 6, 0);   // LY
      ST16(base, GE_PAD0 + 8, 0);   // RX
-@@ -1233,8 +1285,8 @@
+@@ -1233,8 +1328,8 @@
    if (ge_key_down("ge_key_back")) add |= BTN_BACK;
    if (add) ST16(base, GE_PAD0 + 0, LD16(base, GE_PAD0 + 0) | add);
  
@@ -224,7 +293,7 @@
  
    int16_t lx = 0, ly = 0;
    if (ge_key_down("ge_key_mv_left")) lx = -32767;
-@@ -1316,7 +1368,7 @@
+@@ -1316,7 +1411,7 @@
  // auto-close. Outside a session, keep the loaded value.
  void ge_ce_mp_door(PPCRegister& r11) {
    PPCContext* ctx; uint8_t* base; getcb(ctx, base); (void)ctx;
@@ -233,7 +302,7 @@
  }
  
  // disable_player_collisions_for_network_mp @0x820CDFA4 (replaces `bl sub_820B3E90`,
-@@ -1325,7 +1377,7 @@
+@@ -1325,7 +1420,7 @@
  // from the enclosing function in both cases, so return=true.
  void ge_ce_mp_collision() {
    PPCContext* ctx; uint8_t* base; getcb(ctx, base);
@@ -242,7 +311,7 @@
  }
  
  // fix_golden_gun_respawn_visiblity_flag @0x820CF940 (replaces cmpwi/bne): keep
-@@ -1359,7 +1411,7 @@
+@@ -1359,7 +1454,7 @@
  void ge_ce_armor_fix(PPCRegister& r30) {
    PPCContext* ctx; uint8_t* base; getcb(ctx, base); (void)ctx;
    const uint32_t prop = r30.u32;
@@ -251,7 +320,7 @@
    const float f50 = LDF32(base, 0x82000B90u);
    const float f1000 = LDF32(base, 0x8200371Cu);
    float nearest = LDF32(base, 0x82003F0Cu);  // 1,000,000
-@@ -1506,8 +1558,8 @@
+@@ -1506,8 +1601,8 @@
    }
    if (model != 0) {                                          // remote player damaged
      ST32(base, 0x824203ACu, 1u);                             // not your death
@@ -262,7 +331,7 @@
      ctx->r5.u32 = 0;
      uint32_t arghid;
      if (gender == 0u) {                                      // female
-@@ -1557,11 +1609,11 @@
+@@ -1557,11 +1652,11 @@
  // byte = settings+0x295, fx vol = settings+0x294. All use jump_address = site+4.
  void ge_ce_watch_music_read(PPCRegister& r3) {
    PPCContext* ctx; uint8_t* base; getcb(ctx, base); (void)ctx;

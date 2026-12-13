@@ -35,9 +35,22 @@ constexpr const char* kDataDir = "/data/reeye";
 constexpr const char* kGameDir = "/data/reeye/game";
 constexpr const char* kUserDir = "/data/reeye/user";
 constexpr const char* kLogFile = "/data/reeye/log.txt";
-// the picture sent to VideoOut: the presenter takes the display mode closest to this
-constexpr uint32_t kOutputWidth = 1920;
-constexpr uint32_t kOutputHeight = 1080;
+}  // namespace
+
+// The picture sent to VideoOut: 16:9 at this height (VideoOut's modes are 2160, 1440 and 1080; the presenter takes
+// the closest, and the PS5 scales it to the TV). The game draws at 1280x720 times resolution_scale (3 by default, set
+// in main), so 2160 with scale 3 is a full 3840x2160 picture.
+REXCVAR_DEFINE_INT32(ps5_output_height, 2160, "UI/Window",
+                     "PS5: height of the picture sent to the TV (2160, 1440 or 1080; 16:9)")
+    .range(720, 2160)
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+
+namespace {
+uint32_t OutputHeight() {
+  const int32_t h = REXCVAR_GET(ps5_output_height);
+  return h >= 720 && h <= 2160 ? uint32_t(h) : 2160u;
+}
+uint32_t OutputWidth() { return OutputHeight() * 16u / 9u; }
 }  // namespace
 
 // ps5/heapcheck_ps5.c: the heap checks (build-ps5.sh HEAPCHECK=1), or calls that do nothing
@@ -118,7 +131,7 @@ class PS5Window final : public Window {
     // the PS5 has one screen: the window is always full screen, focused, and as large as the output
     OnDesiredFullscreenUpdate(true);
     WindowDestructionReceiver destruction_receiver(this);
-    OnActualSizeUpdate(kOutputWidth, kOutputHeight, destruction_receiver);
+    OnActualSizeUpdate(OutputWidth(), OutputHeight(), destruction_receiver);
     if (destruction_receiver.IsWindowDestroyedOrClosed()) return true;
     OnFocusUpdate(true, destruction_receiver);
     return true;
@@ -200,8 +213,8 @@ void PS5WindowedAppContext::RunMainLoop() {
 
 std::unique_ptr<Window> Window::Create(WindowedAppContext& app_context, const std::string_view title,
                                        uint32_t desired_logical_width, uint32_t desired_logical_height) {
-  return std::make_unique<PS5Window>(app_context, title, desired_logical_width ? desired_logical_width : kOutputWidth,
-                                     desired_logical_height ? desired_logical_height : kOutputHeight);
+  return std::make_unique<PS5Window>(app_context, title, desired_logical_width ? desired_logical_width : OutputWidth(),
+                                     desired_logical_height ? desired_logical_height : OutputHeight());
 }
 
 }  // namespace rex::ui
@@ -271,7 +284,10 @@ extern "C" int main(int argc, char** argv) {
                                            // pipeline cache has them): in the background, frames that need one are
                                            // dropped, and on the PS5 they stayed dropped (a frozen picture).
                                            // ge.toml can still turn it back on.
-                                           std::string("--async_shader_compilation=false")};
+                                           std::string("--async_shader_compilation=false"),
+                                           // the game's 1280x720 drawn 3 times as wide and tall: 3840x2160, the
+                                           // 4K picture. ge.toml can lower it (resolution_scale = 2 is 2560x1440).
+                                           std::string("--resolution_scale=3")};
   for (int i = 1; i < argc; ++i) args_storage.emplace_back(argv[i]);
   std::vector<char*> args;
   for (auto& a : args_storage) args.push_back(a.data());

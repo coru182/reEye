@@ -47,6 +47,8 @@ extern "C" int reeye_heapcheck_stats(uint64_t* allocations, uint64_t* scans, uin
                                      uint64_t* kept_bytes);
 // this build's ID (build-ps5.sh writes it: commit and time), in the log and crash.txt
 extern "C" const char reeye_build_id[];
+// faults the runtime's exception handler took (MMIO, the GPU's write watches): patches/rexglue-ps5.patch
+extern "C" uint64_t reeye_exception_count(void);
 
 namespace {
 // how long the heap checks take to record one call stack, in ns (0: the checks are not built in)
@@ -153,6 +155,7 @@ void PS5WindowedAppContext::RunMainLoop() {
   // the guest clock (mftb) against real time, in the 10 s report: 50 MHz on a 360
   auto clock_real_start = std::chrono::steady_clock::now();
   uint64_t clock_guest_start = rex::chrono::Clock::QueryGuestTickCount();
+  uint64_t faults_start = reeye_exception_count();
   REXLOG_INFO("reEye: build {}", reeye_build_id);
   // main started the heap checks before the log file was open
   if (g_heapcheck_stack_ns) {
@@ -171,6 +174,9 @@ void PS5WindowedAppContext::RunMainLoop() {
                     seconds > 0 ? double(guest_now - clock_guest_start) / seconds / 1e6 : 0.0);
         clock_real_start = real_now;
         clock_guest_start = guest_now;
+        const uint64_t faults_now = reeye_exception_count();
+        REXLOG_INFO("reEye: {} memory faults handled in the last 10 s", faults_now - faults_start);
+        faults_start = faults_now;
       }
       uint64_t allocations, scans, checked, live, kept;
       if (reeye_heapcheck_stats(&allocations, &scans, &checked, &live, &kept)) {

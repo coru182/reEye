@@ -508,10 +508,18 @@ index 53b4462..3411e0d 100644
    int error = clock_getres(CLOCK_MONOTONIC_RAW, &res);
    assert_zero(error);
 diff --git a/src/core/exception_handler_posix.cpp b/src/core/exception_handler_posix.cpp
-index 8aced51..d56e6a4 100644
+index 8aced51..b289472 100644
 --- a/src/core/exception_handler_posix.cpp
 +++ b/src/core/exception_handler_posix.cpp
-@@ -40,6 +40,49 @@ constexpr size_t kMaxHandlerCount = 8;
+@@ -9,6 +9,7 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <atomic>
+ #include <rex/exception_handler.h>
+ 
+ #if REX_PLATFORM_LINUX || REX_PLATFORM_MAC
+@@ -40,34 +41,91 @@ constexpr size_t kMaxHandlerCount = 8;
  // Executed in order.
  std::pair<ExceptionHandler::Handler, void*> handlers_[kMaxHandlerCount];
  
@@ -558,10 +566,24 @@ index 8aced51..d56e6a4 100644
 +#define REX_XMM(m) (m).fpregs->_xmm
 +#endif
 +
++#if REX_PLATFORM_PS5
++// reEye: faults taken (MMIO and the GPU's write watches), for the app's 10 s log report: each one is a trip through
++// the PS5's kernel, and with 16 KB pages a watch covers four guest pages.
++static std::atomic<uint64_t> ps5_exception_count{0};
++}  // namespace rex::arch
++extern "C" uint64_t reeye_exception_count(void) {
++  return rex::arch::ps5_exception_count.load(std::memory_order_relaxed);
++}
++namespace rex::arch {
++#endif
++
  static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
                                       void* signal_context) {
++#if REX_PLATFORM_PS5
++  ps5_exception_count.fetch_add(1, std::memory_order_relaxed);
++#endif
    mcontext_t& mcontext = reinterpret_cast<ucontext_t*>(signal_context)->uc_mcontext;
-@@ -47,27 +90,27 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
+ 
    HostThreadContext thread_context;
  
  #if REX_ARCH_AMD64
@@ -608,7 +630,7 @@ index 8aced51..d56e6a4 100644
                sizeof(thread_context.xmm_registers));
  #elif REX_ARCH_ARM64
    std::memcpy(thread_context.x, mcontext.regs, sizeof(thread_context.x));
-@@ -110,7 +153,7 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
+@@ -110,7 +168,7 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
  #if REX_ARCH_AMD64
        // x86_pf_error_code::X86_PF_WRITE
        constexpr uint64_t kX86PageFaultErrorCodeWrite = UINT64_C(1) << 1;
@@ -617,7 +639,7 @@ index 8aced51..d56e6a4 100644
                                         ? Exception::AccessViolationOperation::kWrite
                                         : Exception::AccessViolationOperation::kRead;
  #elif REX_ARCH_ARM64
-@@ -160,8 +203,8 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
+@@ -160,8 +218,8 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
      if (handlers_[i].first(&ex, handlers_[i].second)) {
        // Exception handled.
  #if REX_ARCH_AMD64
@@ -628,7 +650,7 @@ index 8aced51..d56e6a4 100644
        uint32_t modified_register_index;
        // The order must match the order in X64Register.
        static const size_t kIntRegisterMap[] = {
-@@ -171,13 +214,13 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
+@@ -171,13 +229,13 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
        uint16_t modified_int_registers_remaining = ex.modified_int_registers();
        while (rex::bit_scan_forward(modified_int_registers_remaining, &modified_register_index)) {
          modified_int_registers_remaining &= ~(UINT16_C(1) << modified_register_index);

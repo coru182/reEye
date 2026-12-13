@@ -68,9 +68,9 @@ The app writes what it knows to `/data/reeye` before it ends:
 
 - `log.txt`: the runtime's log (written out every second).
 - `crash.txt`: on an abort, the call stack as addresses, and the heap's state.
-- `heapcheck.txt`: with the heap checks built in (`HEAPCHECK=1`, the default for now), the first damage found in
+- `heapcheck.txt`: with the heap checks built in (`HEAPCHECK=1 ./build-ps5.sh`; off by default), the first damage found in
   the heap: which block, how big, the call stack that allocated it (and freed it), the bytes found, and the call
-  stack that found it (`ps5/heapcheck_ps5.c`). `HEAPCHECK=0 ./build-ps5.sh` leaves the checks out.
+  stack that found it (`ps5/heapcheck_ps5.c`). They cost a call stack per allocation, so they are only for hunting heap damage.
 
 Each build has an ID (commit and time: `compile: build ...` when it is built, `reEye: build ...` in the log, `build ...`
 in `crash.txt` and `heapcheck.txt`). Copy the files to the build machine and turn their call stacks into function

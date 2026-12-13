@@ -247,7 +247,12 @@ extern "C" int main(int argc, char** argv) {
                                            std::string("--user_data_root=") + kUserDir,
                                            std::string("--log_file=") + kLogFile,
                                            // written out every second, so a stall or crash leaves the last lines
-                                           std::string("--log_flush_interval=1")};
+                                           std::string("--log_flush_interval=1"),
+                                           // shaders compile on the GPU thread when first needed (a hitch, then the
+                                           // pipeline cache has them): in the background, frames that need one are
+                                           // dropped, and on the PS5 they stayed dropped (a frozen picture).
+                                           // ge.toml can still turn it back on.
+                                           std::string("--async_shader_compilation=false")};
   for (int i = 1; i < argc; ++i) args_storage.emplace_back(argv[i]);
   std::vector<char*> args;
   for (auto& a : args_storage) args.push_back(a.data());

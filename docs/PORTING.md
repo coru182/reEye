@@ -42,6 +42,12 @@ the game's sources in `patches/goldeneye-ps5.patch`.
   callback (r31+16) was never set: a call to 0. At the same millisecond the GPU gets a resolve with an empty region.
   Both read zeros where commands should be. The trap now dumps the worker's state and the bytes at r5 through every
   view of that physical memory (raw, A0, C0, E0), to tell unwritten memory from views that disagree.
+- The dump (2026-12-13): the C0 heap has nothing at r5, and the same physical bytes through the raw and A0 views are
+  floats (vertex data): the command memory had been reused while the worker and the GPU still had it to process.
+  With shaders compiled on the GPU thread (150-220 ms each, 3 in a row before the crash) the frame waited past GE's
+  80 ms limit, its hook forced the frame complete, and the game reused the memory 70 ms later. The PS5 build now
+  waits ~3 s there (and in the watchdog), and compiles shaders on the GPU thread by default (in the background,
+  frames needing one were dropped for good: a frozen picture).
 - Other structs the system fills may differ from the SDK headers the same way (`stat`, `dirent`, `sigaction`...): the
   heap checks stay on to catch the next one.
 

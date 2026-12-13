@@ -54,3 +54,7 @@ builds for Linux. See `docs/PORTING.md`.
   `REX_PHYS_HOST_OFFSET`), so every access goes through `GH(base, address)`. Without it the GPU-completion hook
   wrote the ring read pointer, and the watchdog its semaphore release, 4 KB away from the fence block the game and
   the GPU use (at 0xFFC9B000): the game never saw a frame finish and never showed one.
+- `src/ge_hooks.cpp`: on the PS5 the hooks wait ~3 s (not 80 ms) before forcing a frame through, and the watchdog ~3 s
+  (not 0.5 s) before releasing the GPU's semaphore. A shader compiles on the GPU thread for 150-220 ms there, several
+  in a row on a new scene; counted as deadlocks, they made the game reuse command memory the GPU and the render
+  worker had not processed yet (an empty resolve, then a call to 0 in sub_821A4750), or skip frames (black screen).

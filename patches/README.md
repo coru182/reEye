@@ -61,3 +61,7 @@ builds for Linux. See `docs/PORTING.md`.
   (not 0.5 s) before releasing the GPU's semaphore. A shader compiles on the GPU thread for 150-220 ms there, several
   in a row on a new scene; counted as deadlocks, they made the game reuse command memory the GPU and the render
   worker had not processed yet (an empty resolve, then a call to 0 in sub_821A4750), or skip frames (black screen).
+- `src/ge_hooks.cpp`: `ge_look_upright` (default true) sets Look Up/Down to Upright, bit 0x8 of the settings word at
+  `[0x83088228] + 0x298` (the mousehook's `LookUpright`, "non-inverted"). Set when the settings appear or are
+  rewritten as a whole (other bits change), and once at the first mission; a change of that bit alone is the player
+  using the option and is kept. Each change is logged (`reEye: Look Up/Down set to Upright`).

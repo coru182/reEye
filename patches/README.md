@@ -32,6 +32,9 @@ builds for Linux. See `docs/PORTING.md`.
   `ucontext_t`, larger than the SDK headers' struct, which overran every thread's `Fiber` on the heap (the abort in
   `mspace_malloc` at the first frame). A fiber is a saved stack pointer instead, switched by a few instructions
   that keep the registers the x86-64 ABI asks a callee to keep (`rex_ps5_fiber_switch`).
+- Clock (`core/clock_posix.cpp`): the host tick count is in nanoseconds, so its frequency is 1 GHz. ReXGlue took
+  1e9 / `clock_getres`, which FreeBSD rounds up from its hardware counter (81 ns on the PS5): the guest's 50 MHz
+  timebase ran 81 times fast (4.05 GHz measured), and the game with it (5000 frames a second).
 - Guest memory (`core/memory_posix.cpp`, `system/xmemory.cpp`): the 4.5 GB "file mapping" is one PS5 direct-memory
   object (`ps5platform/shm.h`), mapped at Xenia's views inside one reserved range; commit, decommit and release in
   the views are protection changes on whole 16 KB pages. The 0xE0000000 heap's 4 KB offset is applied as on Windows

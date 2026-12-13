@@ -490,6 +490,23 @@ index f7d928f..3aa7ced 100644
    if (sdl_stream_) {
      SDL_DestroyAudioStream(sdl_stream_);
      sdl_stream_ = nullptr;
+diff --git a/src/core/clock_posix.cpp b/src/core/clock_posix.cpp
+index 53b4462..3411e0d 100644
+--- a/src/core/clock_posix.cpp
++++ b/src/core/clock_posix.cpp
+@@ -17,6 +17,12 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
+ namespace rex::chrono {
+ 
+ uint64_t Clock::host_tick_frequency_platform() {
++#if REX_PLATFORM_PS5
++  // reEye: host_tick_count_platform counts nanoseconds, so its frequency is 1 GHz. FreeBSD's clock_getres reports
++  // the hardware counter's step rounded up (not 1 ns), and 1e9 / that made the guest clock (mftb, 50 MHz) run that
++  // many times too fast: the game ran at many times its speed.
++  return 1000000000ull;
++#endif
+   timespec res;
+   int error = clock_getres(CLOCK_MONOTONIC_RAW, &res);
+   assert_zero(error);
 diff --git a/src/core/exception_handler_posix.cpp b/src/core/exception_handler_posix.cpp
 index 8aced51..d56e6a4 100644
 --- a/src/core/exception_handler_posix.cpp

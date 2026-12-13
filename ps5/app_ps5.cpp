@@ -21,6 +21,7 @@
 
 #include <ps5platform/heap.h>
 
+#include <rex/chrono/clock.h>
 #include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/ui/surface_ps5.h>
@@ -149,6 +150,9 @@ class PS5Window final : public Window {
 void PS5WindowedAppContext::RunMainLoop() {
   // every 10 s the log says how many pictures went to the screen, for telling a stall from a black picture
   auto next_report = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  // the guest clock (mftb) against real time, in the 10 s report: 50 MHz on a 360
+  auto clock_real_start = std::chrono::steady_clock::now();
+  uint64_t clock_guest_start = rex::chrono::Clock::QueryGuestTickCount();
   REXLOG_INFO("reEye: build {}", reeye_build_id);
   // main started the heap checks before the log file was open
   if (g_heapcheck_stack_ns) {
@@ -159,6 +163,15 @@ void PS5WindowedAppContext::RunMainLoop() {
     if (std::chrono::steady_clock::now() >= next_report) {
       next_report += std::chrono::seconds(10);
       REXLOG_INFO("reEye: {} paints in the last 10 s", window_ ? window_->TakePaints() : 0u);
+      {
+        const auto real_now = std::chrono::steady_clock::now();
+        const uint64_t guest_now = rex::chrono::Clock::QueryGuestTickCount();
+        const double seconds = std::chrono::duration<double>(real_now - clock_real_start).count();
+        REXLOG_INFO("reEye: guest clock {:.2f} MHz (a 360's is 50)",
+                    seconds > 0 ? double(guest_now - clock_guest_start) / seconds / 1e6 : 0.0);
+        clock_real_start = real_now;
+        clock_guest_start = guest_now;
+      }
       uint64_t allocations, scans, checked, live, kept;
       if (reeye_heapcheck_stats(&allocations, &scans, &checked, &live, &kept)) {
         REXLOG_INFO("reEye: heap check: {} allocations, {} live; {} scans, the last of {} blocks; {} MB kept back",

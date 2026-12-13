@@ -48,6 +48,10 @@ the game's sources in `patches/goldeneye-ps5.patch`.
   80 ms limit, its hook forced the frame complete, and the game reused the memory 70 ms later. The PS5 build now
   waits ~3 s there (and in the watchdog), and compiles shaders on the GPU thread by default (in the background,
   frames needing one were dropped for good: a frozen picture).
+- In game (2026-12-13), but running far too fast: the guest timebase measured 4.05 GHz instead of 50 MHz (486 M
+  ticks in GE's 120 ms watchdog sample, frame counter +600 in the same 120 ms). ReXGlue derived the host clock's
+  frequency from clock_getres (FreeBSD: 1e9 / counter frequency + 1, 81 ns here) while counting nanoseconds. Fixed
+  in the SDK patch; the 10 s log report now prints the measured guest clock (50 MHz expected).
 - Other structs the system fills may differ from the SDK headers the same way (`stat`, `dirent`, `sigaction`...): the
   heap checks stay on to catch the next one.
 

@@ -201,14 +201,27 @@ it); `build-ps5.sh` puts them in the app.
 
 ### Making a release on GitHub
 
-Players never need the game's files to install the app; whoever makes a release builds it from their own copy, once
-per version:
+Players never need the game's files to install the app; a release is built from your own `default.xex`, once per
+version. GitHub can do it all:
 
-1. Set `VERSION` in `build-ps5.sh` (and `contentVersion` in `package/sce_sys/param.json`), add the version to
-   `CHANGELOG.md`, then build as above.
-2. On GitHub, **Releases > Draft a new release**: a tag such as `v0.1.0`, the title `reEye 0.1.0`, the text of
-   `.github/release-notes.md`, and attach `build-ps5/PPSA99070-<version>.zip`. Tick **Set as a pre-release** for test
-   builds, then **Publish release**.
+1. **Once:** give the workflow your `default.xex` through a private link. Upload it somewhere that gives a direct
+   download link (Dropbox: share it, then change the link's ending to `?dl=1`), and add it on GitHub under
+   **Settings > Secrets and variables > Actions > New repository secret**, named `XEX_URL`. Optionally add
+   `XEX_SHA256` with its checksum (`sha256sum default.xex`). Secrets never appear in the logs, and workflows from
+   forks don't get them.
+2. **For each version:** set `VERSION` in `build-ps5.sh` (and `contentVersion` in `package/sce_sys/param.json`), add
+   a `## <version>` section to `CHANGELOG.md`, and push.
+3. **Actions > Build reEye > Run workflow.** Tick **Publish the release** to publish it straight away; otherwise it
+   is a draft only you see, to publish from **Releases** when you're ready. 0.x versions are marked as pre-releases.
+   The release is `v<version>`, titled `reEye <version>`, with the text of `.github/release-notes.md` and
+   `PPSA99070-<version>.zip` attached. Running it again for the same version replaces the zip.
+
+The first run also builds the PS5 toolchain (about an hour) and keeps it for later runs; **Only the PS5 toolchain**
+does just that, without a `default.xex`. `default.xex` and everything made from it are deleted at the end of each run
+and never cached.
+
+By hand instead: build as above, then on GitHub **Releases > Draft a new release**: a tag such as `v0.1.0`, the title
+`reEye 0.1.0`, the text of `.github/release-notes.md`, and attach `build-ps5/PPSA99070-<version>.zip`.
 
 ### How it fits together
 

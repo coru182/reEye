@@ -11,7 +11,17 @@ What is in the app, and under which terms
 - GoldenEye-Recomp by SunJaycy, the PC port's hooks, fixes and configuration (The Unlicense,
   GoldenEye-Recomp-Unlicense.txt).
 - The ReXGlue SDK (its GoldenEye fork), the recompiler and the Xbox 360 runtime, derived from Xenia (BSD-3-Clause,
-  ReXGlue-BSD-3-Clause.txt), and the third-party code it builds in under their own licences.
+  ReXGlue-BSD-3-Clause.txt), and the third-party code it builds in:
+  - FFmpeg, its XMA audio decoder (LGPL-2.1-or-later: FFmpeg-LGPL-2.1.txt, FFmpeg-LICENSE.md). FFmpeg's source and
+    the changes to it are those of the SDK fork's submodule (github.com/wmarti/FFmpeg, commit 0604b46) plus
+    reEye's patches/ffmpeg-ps5.patch;
+  - libmspack (LGPL-2.1: libmspack-LGPL-2.1.txt), from github.com/kyz/libmspack (commit 3059077);
+  - SDL3 (zlib: SDL3-zlib.txt), {fmt} (MIT: fmt-MIT.txt), spdlog (MIT: spdlog-MIT.txt), xxHash (BSD-2-Clause:
+    xxHash-BSD-2-Clause.txt), Snappy (BSD-3-Clause: snappy-BSD-3-Clause.txt), UTF8-CPP (BSL-1.0:
+    utfcpp-BSL-1.0.txt), volk (MIT: volk-MIT.md), Vulkan Memory Allocator (MIT: VulkanMemoryAllocator-MIT.txt),
+    SPIRV-Tools (Apache-2.0: SPIRV-Tools-Apache-2.0.txt), o1heap (MIT: o1heap-MIT.txt), SIMDe (MIT:
+    simde-MIT.txt), aes_128 (MIT: aes_128-LICENSE.txt), tiny-AES-c (The Unlicense), PicoSHA2 (MIT), and the
+    PowerPC disassembler from GNU binutils (GPL-2.0-or-later).
 - Dear ImGui (MIT), toml++ (MIT), the Khronos Vulkan headers (Apache-2.0 / MIT), glslang (BSD / MIT / Apache-2.0,
   glslang.txt).
 - RADV from Mesa (MIT and others, Mesa-license.rst), built with PS5_Vulkan's recipe, which with its native link

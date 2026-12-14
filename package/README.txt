@@ -2,9 +2,7 @@ reEye - GoldenEye 007 (Xbox 360 / XBLA), recompiled for the PS5
 ================================================================
 
 An unofficial fan port: the Xbox 360 game's code, statically recompiled into a native PS5 app. Not an emulator.
-No game files are included.
-
-WORK IN PROGRESS: the game runs in 4K, but expect bugs.
+No game files are included. https://github.com/coru182/reEye
 
 Install
 -------
@@ -13,9 +11,20 @@ Install
    ShadowMountPlus adds a "reEye" tile to the home screen (give it about 30 seconds).
 3. Over FTP, create the folder /data/reeye/game/ and copy the game's extracted XBLA files into it
    (default.xex and everything next to it).
-4. Start the reEye tile. A log is written to /data/reeye/log.txt.
+4. Start the reEye tile.
+
+The first time through each scene there may be short pauses while shaders compile. They are kept in
+/data/reeye/user/cache/, so the next time is smooth.
 
 To update, copy the new PPSA99070 folder over the old one. Your files in /data/reeye/ are kept.
+
+Controls
+--------
+Cross, Circle, Square, Triangle    A, B, X, Y
+L1 / R1, L2 / R2                   the bumpers and triggers
+L3 / R3                            the stick clicks
+Options / touchpad click           Start / Back
+The controller of the user who started the app is player 1. Vibration works.
 
 Settings
 --------
@@ -23,4 +32,25 @@ Put them in /data/reeye/ge.toml (create it over FTP), one "name = value" per lin
   resolution_scale = 3          the game draws at 1280x720 times this: 3 = 4K (default), 2 = 1440p, 1 = 720p
   ps5_output_height = 2160      the picture sent to the TV: 2160 (default), 1440 or 1080
   ge_look_upright = true        Look Up/Down set to Upright (default); false keeps the game's own setting
+  async_shader_compilation = false
+                                true compiles shaders in the background (no pauses, but frames that need one
+                                are skipped)
 If 4K is too slow, use resolution_scale = 2 and ps5_output_height = 1440.
+
+Your files
+----------
+/data/reeye/game/        the game's files (yours)
+/data/reeye/ge.toml      settings
+/data/reeye/user/        saves, and compiled shaders in cache/ (safe to delete)
+/data/reeye/log.txt      the log; it grows with every start, so delete it now and then
+/data/reeye/crash.txt    written if the app aborts
+
+Reporting a problem
+-------------------
+Open an issue at https://github.com/coru182/reEye/issues: what you were doing, what you expected and what happened.
+Delete log.txt, make it happen again, and attach log.txt (and crash.txt if there is one). Never attach game files.
+
+Licences
+--------
+licenses/ has every licence and licenses/NOTICE.txt the details. GoldenEye 007 belongs to its rights holders; this
+is a fan project, not affiliated with or endorsed by them.

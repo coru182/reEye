@@ -1,14 +1,26 @@
 # Changelog
 
-## 0.0.1 (not released)
+## 0.1.0
 
-- The build pipeline: `setup.sh` pins GoldenEye-Recomp, its ReXGlue SDK fork and reKing's PS5 toolchain, builds the
-  ReXGlue CLI and recompiles the game from your own `default.xex`; `build-ps5.sh` compiles it with the PS5 compiler
-  (listing what still fails), then links and packages it as reKing does.
-- The porting plan: `docs/PORTING.md`.
-- Diagnostics on the console: `crash.txt` (the call stack at an abort), `heapcheck.txt` (heap checks that find what
-  damages the heap, `ps5/heapcheck_ps5.c`, on while `HEAPCHECK=1`), and `tools/symbolize-crash.sh` for both.
-- 4K by default: the game draws at 3x its 1280x720 (`resolution_scale = 3`) and VideoOut shows 3840x2160
-  (`ps5_output_height`, new). Both can be lowered in `/data/reeye/ge.toml`.
-- Look Up/Down is set to Upright by default (`ge_look_upright`, new): bit 0x8 of the game's settings word, set when
-  the settings load or are rewritten, and at the first mission. Changing the option in the game is kept.
+The first build to play: GoldenEye 007 runs on the PS5 in 4K, with sound and the DualSense.
+
+- **Native 4K.** The game draws at three times the Xbox 360's 1280x720 and VideoOut shows 3840x2160. Both can be
+  lowered in `/data/reeye/ge.toml` (`resolution_scale`, and the new `ps5_output_height`).
+- **Look Up/Down: Upright.** Pushing up looks up from the start (`ge_look_upright`, new). The game keeps the option
+  in bit 0x8 of its settings; it is set when the settings load or are rewritten, and at the first mission. Changing
+  it in the game's menu is kept.
+- **The right speed.** The 360's clock runs at its own 50 MHz: on the PS5 the runtime took the clock's resolution
+  (81 ns) for its tick, and the game ran about 81 times too fast.
+- **No crash when shaders compile.** A shader takes 150-220 ms to compile on the PS5. GoldenEye-Recomp's frame and
+  GPU watchdogs (80 ms and 0.5 s) took that for a hang and forced frames through, so the game reused command memory
+  the GPU still had (a call to address 0) or showed black frames. On the PS5 they wait about 3 s, and shaders compile
+  before the draw that needs them (`async_shader_compilation = false`).
+- **Smooth.** The heap checks that found the earlier crashes are only built in with `HEAPCHECK=1`.
+- **Fibers without `getcontext`.** The PS5's own `getcontext` fills Sony's larger `ucontext_t` and overran every
+  guest thread's fiber, damaging the heap at the first frame; a small stack switch of reEye's own replaces it.
+- **The game's hooks on the PS5's memory.** With 16 KB pages, the 360's 0xE0000000 range sits 4 KB further on; the
+  hooks now reach it through the same offset as the recompiled code, so the game sees its frames finish.
+- **Diagnostics.** `crash.txt` (the call stack at an abort), optional `heapcheck.txt`, a build ID in every log, and
+  `tools/symbolize-crash.sh`, which refuses a crash from another build.
+- **The build pipeline.** `setup.sh` pins GoldenEye-Recomp, its ReXGlue SDK fork and reKing's PS5 toolchain, builds
+  the ReXGlue CLI and recompiles the game from your own `default.xex`; `build-ps5.sh` compiles, links and packages it.

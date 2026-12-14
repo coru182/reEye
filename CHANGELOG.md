@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+- **Split screen.** Up to four DualSense controllers: controller 1 is the user who started the app, 2 to 4 the
+  other signed-in PS5 users (guests are fine) whose controllers are on, picked up within a second. Before, only
+  controller 1 was read, so "press your start buttons" never saw player 2.
+
 ## 0.1.0
 
 The first build to play: GoldenEye 007 runs on the PS5 in 4K, with sound and the DualSense.

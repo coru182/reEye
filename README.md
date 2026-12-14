@@ -59,7 +59,8 @@ the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), and on reKing's PS5 p
 - **The community's fixes.** GoldenEye-Recomp's hooks and the GoldenEye community's data fixes come with it.
 - **Look Up/Down: Upright.** Pushing up looks up from the start. The game's own option still changes it, and a
   setting brings back the game's default.
-- **DualSense.** The 360 controller's layout on the DualSense, with vibration.
+- **DualSense, up to four.** The 360 controller's layout on the DualSense, with vibration, and split screen with
+  up to four controllers.
 - **Shaders kept.** Shaders compile the first time a scene needs them and are kept on the console, so the next time
   through is smooth.
 
@@ -94,6 +95,10 @@ the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), and on reKing's PS5 p
 | D-pad | D-pad |
 
 The controller of the PS5 user who started the app is player 1. Vibration works.
+
+**Split screen (up to 4 players):** each extra player needs a PS5 user signed in on their controller (a guest is
+fine): press the PS button on the controller and pick a user. The app gives controllers 2 to 4 to those users in
+turn, within a second of their controller turning on.
 
 ## Settings
 

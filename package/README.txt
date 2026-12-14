@@ -25,6 +25,8 @@ L1 / R1, L2 / R2                   the bumpers and triggers
 L3 / R3                            the stick clicks
 Options / touchpad click           Start / Back
 The controller of the user who started the app is player 1. Vibration works.
+Split screen (up to 4 players): sign a PS5 user in on each extra controller (press its PS button and pick a user;
+a guest is fine). Controllers 2 to 4 go to those users in turn.
 
 Settings
 --------

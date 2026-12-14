@@ -63,6 +63,24 @@ VK=$REUNDR/build/deps/PS5_Vulkan
 if [ ! -f "$VK/.deps/native/radv-release/lib/libvulkan_radeon.ps5.a" ] || [ ! -f "$VK/runtime/libc.prx" ] ||
    [ ! -f "$REUNDR/build/deps/compiler-rt/libclang_rt.builtins-x86_64.a" ]; then
     command -v docker >/dev/null || { echo "setup: building reUndr-ps5's toolchain needs Docker"; exit 1; }
+    # PS5_Vulkan downloads zlib 1.3.2 from zlib.net, which refuses some machines (GitHub's runners get a page instead
+    # of the archive: "computed checksum did NOT match"). zlib's own GitHub release is the same file, byte for byte:
+    # check PS5_Vulkan out at reUndr-ps5's pin as rebuild-deps.py would, and put the archive where it looks first.
+    read -r vk_url vk_rev < <(python3 -c 'import json,sys; print(*json.load(open(sys.argv[1]))["sources"]["PS5_Vulkan"])' \
+        "$REUNDR/ps5/dependencies.json")
+    if [ ! -d "$VK" ]; then
+        git clone --quiet --filter=blob:none --no-checkout "$vk_url" "$VK"
+        git -C "$VK" checkout --quiet --detach "$vk_rev"
+    fi
+    zv=$(sed -n 's/^zlib_version="\(.*\)"$/\1/p' "$VK/tools/setup-native-dependencies.sh")
+    zh=$(sed -n 's/^zlib_hash="\(.*\)"$/\1/p' "$VK/tools/setup-native-dependencies.sh")
+    za=$VK/.deps/native/zlib/zlib-$zv.tar.gz
+    if [ -n "$zv" ] && [ -n "$zh" ] && ! echo "$zh  $za" | sha256sum --check --status 2>/dev/null; then
+        mkdir -p "$(dirname "$za")"
+        curl -fsSL --retry 3 -o "$za.download" "https://github.com/madler/zlib/releases/download/v$zv/zlib-$zv.tar.gz" &&
+            echo "$zh  $za.download" | sha256sum --check --status && mv "$za.download" "$za" ||
+            { rm -f "$za.download"; echo "setup: zlib $zv from GitHub didn't download or match; PS5_Vulkan tries zlib.net"; }
+    fi
     (cd "$REUNDR" && python3 tools/rebuild-deps.py --llvm-bin /usr/lib/llvm-18/bin --jobs "$JOBS")
 fi
 if [ ! -x "$REUNDR/build/ps5-native-tool" ]; then

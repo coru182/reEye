@@ -61,6 +61,8 @@ the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), and on reKing's PS5 p
   setting brings back the game's default.
 - **DualSense, up to four.** The 360 controller's layout on the DualSense, with vibration, and split screen with
   up to four controllers.
+- **Co-op missions (experimental).** The solo missions in split screen for 2 to 4 players, guards and objectives
+  included: turn on a second controller before a mission starts.
 - **Shaders kept.** Shaders compile the first time a scene needs them and are kept on the console, so the next time
   through is smooth.
 
@@ -100,6 +102,15 @@ The controller of the PS5 user who started the app is player 1. Vibration works.
 fine): press the PS button on the controller and pick a user. The app gives controllers 2 to 4 to those users in
 turn, within a second of their controller turning on.
 
+**Co-op missions (experimental):** with two or more controllers on (signed in as above) when a solo mission starts,
+the mission is played in split screen, one player per controller. It's new and still being tested:
+
+- Guards go after whichever player is nearest.
+- A player who goes down comes back next to a partner with Cross or R2. The mission fails only when
+  everyone is down at the same time.
+- Players pass through each other, and there is no intro flyby.
+- The pause watch belongs to controller 1. Turn `ge_coop` off to play a mission alone with other controllers on.
+
 ## Settings
 
 Settings go in `/data/reeye/ge.toml` (create it over FTP), one `name = value` per line. They apply at the next start.
@@ -109,6 +120,8 @@ Settings go in `/data/reeye/ge.toml` (create it over FTP), one `name = value` pe
 | `resolution_scale` | `3` | The game draws at 1280x720 times this: 3 is 3840x2160 (4K), 2 is 2560x1440, 1 is the 360's own 720p. |
 | `ps5_output_height` | `2160` | The picture sent to the TV: `2160`, `1440` or `1080` (16:9; the PS5 scales it to your TV). |
 | `ge_look_upright` | `true` | Sets the game's Look Up/Down option to Upright (push up to look up). `false` leaves the game's own setting. |
+| `ge_coop` | `true` | Co-op missions: a solo mission is played in split screen when more than one controller is on as it starts. `false` keeps them single-player. |
+| `ge_coop_players` | `4` | The most players in a co-op mission (2 to 4). |
 | `async_shader_compilation` | `false` | `true` compiles shaders in the background: no pauses, but frames that need a shader still compiling are skipped. |
 
 For example, for 1440p:
@@ -237,8 +250,8 @@ By hand instead: build as above, then on GitHub **Releases > Draft a new release
   audio through FFmpeg).
 - `patches/`: this port's changes to them, explained in [`patches/README.md`](patches/README.md):
   `rexglue-ps5.patch` (guest memory on the PS5's 16 KB pages, fibers, the clock, the Vulkan surface on VideoOut,
-  sceAudioOut, the exception handler), `goldeneye-ps5.patch` (the hooks on the PS5, Look Up/Down) and
-  `ffmpeg-ps5.patch`.
+  sceAudioOut, the exception handler), `goldeneye-ps5.patch` (the hooks on the PS5, Look Up/Down),
+  `goldeneye-coop.patch` (co-op missions) and `ffmpeg-ps5.patch`.
 - `ps5/`: the PS5 host, from reKing: the entry point and app shell, the DualSense through libScePad, crash reports,
   the optional heap checker, and POSIX calls the PS5 doesn't allow from an app.
 - [reUndr-ps5](https://github.com/bystritskiy/reUndr-ps5) by bystritskiy: the pinned PS5 toolchain (mihawk-99's

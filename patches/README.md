@@ -65,3 +65,29 @@ builds for Linux. See `docs/PORTING.md`.
   `[0x83088228] + 0x298` (the mousehook's `LookUpright`, "non-inverted"). Set when the settings appear or are
   rewritten as a whole (other bits change), and once at the first mission; a change of that bit alone is the player
   using the option and is kept. Each change is logged (`reEye: Look Up/Down set to Upright`).
+
+## goldeneye-coop.patch
+
+Co-op in the solo missions: `src/ge_coop.cpp`, its mid-function hooks at the end of `ge_config.toml`, and the file in
+`CMakeLists.txt`. Platform-neutral (no `REX_PLATFORM_PS5`): it reads controllers through ReXGlue's input system.
+
+The XBLA game logic is the N64 code converted to C++, so the
+[N64 decompilation](https://github.com/n64decomp/007) names what the hooks touch. The engine runs up to four players
+for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x820C9AF0) is 2 or more.
+
+- **More players** (0x820AE1C0, the stage start): one per controller that is on, the starting controller first, when
+  a solo mission starts and `ge_coop` is on.
+- **Solo rules** at the `cmpwi r3,1` after a `getPlayerCount()` that chooses solo or multiplayer: the solo setup
+  with guards and objectives (`setupLoadFiles`, 0x820D250C), solo player data with no time or point limit
+  (`lvlStageLoad`, 0x8209F764), no multiplayer game-over rules (`lvlManageMpGame`, 0x8209FA20), the mission's start
+  pad (0x820C0638, 0x820BF628) and the objective messages (0x820BFA64). Everything that loops over the players sees
+  the real count.
+- **The split screen** (0x821033F0): the screen layout takes the co-op count; solo modes give it 1.
+- **Controllers** (0x820CA110, player to controller port): in a solo mode the game gives every player the starting
+  controller.
+- **Guards** (around `chrlvActionTick` at 0x82130278 and 0x8211E94C): a guard's AI and attacks aim at "the current
+  player", which is the nearest live player for each guard while it thinks.
+- **Down and back** (0x820BF668 in `mp_respawn_handler`, 0x820BFC3C): the multiplayer respawn, next to a live
+  partner, clearing `g_isBondKIA`; the solo death camera (then "mission failed") once nobody is standing.
+- **Players pass through each other** (0x820CDFA4, which replaces GoldenEye-Recomp's online-only hook there); guards
+  still collide with every player.

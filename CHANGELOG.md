@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.0
+
+- **Co-op missions (experimental).** With two to four controllers on when a solo mission starts, the mission is
+  played in split screen, one player per controller, with its guards, objects and objectives (`ge_coop`,
+  `ge_coop_players`, new). The engine already runs four players for multiplayer, and the level loader chooses the
+  solo setup or the empty multiplayer one by the player count; `patches/goldeneye-coop.patch` starts a solo
+  mission with more players and keeps the solo rules where the game asks "one player?":
+  - Guards aim at the nearest live player.
+  - Each player has their own controller.
+  - There are no multiplayer time or point limits.
+  - A player who goes down comes back next to a partner (Cross or R2), and the mission fails only when everyone is
+    down at once.
+  - Players pass through each other.
+
 ## 0.1.1
 
 - **Split screen.** Up to four DualSense controllers: controller 1 is the user who started the app, 2 to 4 the

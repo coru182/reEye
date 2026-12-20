@@ -1,0 +1,337 @@
+diff -ruN a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -20,6 +20,7 @@
+     src/ge_postfx.cpp
+     src/ge_username.cpp
+     src/ge_ce_patches.cpp
++    src/ge_coop.cpp
+ )
+ 
+ if(WIN32)
+diff -ruN a/ge_config.toml b/ge_config.toml
+--- a/ge_config.toml
++++ b/ge_config.toml
+@@ -310,3 +310,78 @@
+ registers = []
+ after_instruction = false
+ jump_address = 0x820C81B0
++# --- reEye: split-screen co-op in the solo missions (src/ge_coop.cpp) ---
++# stage start: one player per controller that is on
++[[midasm_hook]]
++address = 0x820AE1C0
++name = "ge_coop_stage"
++registers = ["r31"]
++# solo rules at the getPlayerCount() checks that choose between solo and multiplayer
++[[midasm_hook]]
++address = 0x820D250C
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x8209F764
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x8209FA20
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820C0638
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820BF628
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820BFA64
++name = "ge_coop_solo"
++registers = ["r3"]
++# the split screen
++[[midasm_hook]]
++address = 0x821033F0
++name = "ge_coop_screen"
++registers = ["r31"]
++# each player's own controller
++[[midasm_hook]]
++address = 0x820CA110
++name = "ge_coop_pad"
++registers = ["r3"]
++return_on_true = true
++# guards aim at the nearest live player
++[[midasm_hook]]
++address = 0x82130278
++name = "ge_coop_guard_pre"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x8213027C
++name = "ge_coop_guard_post"
++registers = []
++[[midasm_hook]]
++address = 0x8211E94C
++name = "ge_coop_guard_pre"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x8211E950
++name = "ge_coop_guard_post"
++registers = []
++# coming back next to a partner; the mission fails when everyone is down
++[[midasm_hook]]
++address = 0x820BF668
++name = "ge_coop_respawn"
++registers = ["r30", "f29", "f30"]
++[[midasm_hook]]
++address = 0x820BFC3C
++name = "ge_coop_dead"
++registers = ["r3"]
++# players pass through each other (replaces ge_ce_mp_collision, which did this only online)
++[[midasm_hook]]
++address = 0x820CDFA4
++name = "ge_coop_collision"
++registers = ["r3"]
++after_instruction = false
++return = true
+diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
+--- a/src/ge_coop.cpp
++++ b/src/ge_coop.cpp
+@@ -0,0 +1,240 @@
++// reEye: split-screen co-op in the solo missions.
++//
++// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
++// runs up to four players in one level for multiplayer. What makes a level "multiplayer" is mostly the player count:
++// the level loader picks the setup (guards, objectives) with getPlayerCount() == 1 and the empty multiplayer setup
++// with 2 or more. These hooks start a solo mission with one player per controller that is on, and keep the solo
++// rules wherever the game asks "one player?" to choose between solo and multiplayer rules. Everything that loops over
++// the players (views, input, the HUD) sees the real count, so it draws a split screen as in multiplayer.
++//
++// Addresses are the XBLA default.xex's; names in comments are the N64 decompilation's (github.com/n64decomp/007).
++//
++//   0x820C9AF0 getPlayerCount           0x820C9B40 set_cur_player         0x820CB848 init players + viewports
++//   0x820AE118 stage start (player count from the menu)                    0x820D24C8 setupLoadFiles
++//   0x8209F5D8 lvlStageLoad             0x8209F900 lvlManageMpGame        0x820C0300 bondviewLoadSetupIntroSection
++//   0x820BF568 mp_respawn_handler       0x820BF968 HUD and death tick     0x820BEBD0 bondviewKillCurrentPlayer
++//   0x8212FFE8 chrlvActionTick (a guard's AI and action, once a frame)    0x82103300 screen layout from the count
++//   0x820CA110 player -> controller port
++
++#include <cstdint>
++#include <cstring>
++
++#include "ge_init.h"  // PPCRegister/PPCContext + generated function decls
++#include <rex/cvar.h>
++#include <rex/hook.h>
++#include <rex/input/input_system.h>
++#include <rex/logging.h>
++#include <rex/runtime.h>
++#include <rex/system/kernel_state.h>
++#include <rex/system/xmemory.h>
++#include <rex/system/xthread.h>
++
++REXCVAR_DEFINE_BOOL(ge_coop, true, "Co-op",
++                    "Solo missions in split screen, one player per controller that is on when the mission starts");
++REXCVAR_DEFINE_INT32(ge_coop_players, 4, "Co-op", "The most players in a co-op mission (2 to 4)");
++
++namespace {
++using rex::X_RESULT;
++
++// guest memory (all in the XEX image's range, which has no host offset)
++constexpr uint32_t kPlayers = 0x82F1FA98u;      // g_playerPointers[4]
++constexpr uint32_t kCurPlayer = 0x82F1FAACu;    // g_CurrentPlayer
++constexpr uint32_t kPlayerData = 0x82F1FAB0u;   // g_playerPlayerData[4], 0x70 each
++constexpr uint32_t kCurPlayerNum = 0x82F1FC70u;  // player_num
++constexpr uint32_t kCurPlayerPerm = 0x82F1FC74u;  // g_playerPerm = &g_playerPlayerData[player_num]
++constexpr uint32_t kStageNum = 0x82423E00u;     // the stage being loaded
++constexpr uint32_t kGameMode = 0x8272B36Cu;     // 2 = multiplayer (get_selected_num_players reads its count then)
++constexpr uint32_t kMainPad = 0x8272B3D8u;      // the controller that started the game
++constexpr uint32_t kBondKIA = 0x82F60FD4u;      // g_isBondKIA: the debrief says "failed" when set
++constexpr uint32_t kNetFlag = 0x830CAEA0u;      // byte: a network multiplayer session (GoldenEye-Recomp online)
++constexpr uint32_t kStageTitle = 0x5A;          // LEVELID_TITLE
++
++// player struct
++constexpr uint32_t kOffProp = 0x1ACu;      // ->prop
++constexpr uint32_t kOffBondDead = 0x1E0u;  // ->bonddead
++// prop struct
++constexpr uint32_t kOffPos = 0x0Cu;   // ->pos (x, y, z)
++constexpr uint32_t kOffStan = 0x18u;  // ->stan (the floor tile under it)
++// chr struct
++constexpr uint32_t kOffChrProp = 0x18u;  // ->prop
++
++int g_players = 0;          // players in this co-op mission; 0 = not a co-op mission
++uint32_t g_ports[4] = {0, 1, 2, 3};  // each player's controller port
++bool g_in_guard = false;     // inside a guard's tick
++int g_guard_saved = -1;      // the current player before it
++
++inline uint8_t* membase() { return rex::system::kernel_state()->memory()->virtual_membase(); }
++inline uint32_t LD32(uint8_t* b, uint32_t ga) {
++  uint32_t v;
++  std::memcpy(&v, b + ga, 4);
++  return __builtin_bswap32(v);
++}
++inline void ST32(uint8_t* b, uint32_t ga, uint32_t val) {
++  uint32_t v = __builtin_bswap32(val);
++  std::memcpy(b + ga, &v, 4);
++}
++inline float LDF32(uint8_t* b, uint32_t ga) {
++  uint32_t v = LD32(b, ga);
++  float f;
++  std::memcpy(&f, &v, 4);
++  return f;
++}
++
++uint32_t Player(uint8_t* b, int i) { return LD32(b, kPlayers + 4u * uint32_t(i)); }
++bool Alive(uint8_t* b, uint32_t p) { return p && LD32(b, p + kOffBondDead) == 0 && LD32(b, p + kOffProp); }
++
++// set_cur_player(n), without the guest call (it writes these three words and nothing else)
++void SetCurPlayer(uint8_t* b, int n) {
++  ST32(b, kCurPlayer, Player(b, n));
++  ST32(b, kCurPlayerNum, uint32_t(n));
++  ST32(b, kCurPlayerPerm, kPlayerData + 0x70u * uint32_t(n));
++}
++
++bool PortOn(uint32_t port) {
++  auto* ks = rex::system::kernel_state();
++  auto* is = ks && ks->emulator() ? static_cast<rex::input::InputSystem*>(ks->emulator()->input_system()) : nullptr;
++  return is && is->GetState(port, nullptr) == X_ERROR_SUCCESS;
++}
++
++}  // namespace
++
++bool ge_coop_active() { return g_players >= 2; }
++
++// 0x820AE1C0, stage start, before init_player_data_ptrs_construct_viewports(r31): r31 is the player count, 1 for a
++// solo mission. A co-op mission gets one player per controller that is on, the starting controller first.
++void ge_coop_stage(PPCRegister& r31) {
++  uint8_t* b = membase();
++  const uint32_t stage = LD32(b, kStageNum);
++  const int was = g_players;
++  g_players = 0;
++  g_in_guard = false;
++  g_guard_saved = -1;
++  if (!REXCVAR_GET(ge_coop) || stage == kStageTitle || LD32(b, kGameMode) == 2 || b[kNetFlag] != 0 ||
++      r31.s32 > 1) {
++    if (was) REXKRNL_INFO("reEye co-op: off for stage {:#x}", stage);
++    return;
++  }
++  int most = REXCVAR_GET(ge_coop_players);
++  most = most < 2 ? 2 : most > 4 ? 4 : most;
++  const uint32_t main_pad = LD32(b, kMainPad) & 3u;
++  int n = 0;
++  g_ports[n++] = main_pad;
++  for (uint32_t port = 0; port < 4 && n < most; ++port) {
++    if (port != main_pad && PortOn(port)) g_ports[n++] = port;
++  }
++  if (n < 2) return;
++  g_players = n;
++  r31.s64 = n;
++  REXKRNL_INFO("reEye co-op: stage {:#x} with {} players (controllers {} {} {} {})", stage, n, g_ports[0] + 1,
++               n > 1 ? g_ports[1] + 1 : 0, n > 2 ? g_ports[2] + 1 : 0, n > 3 ? g_ports[3] + 1 : 0);
++}
++
++// At the `cmpwi r3,1` after a getPlayerCount() call that picks solo or multiplayer rules: in co-op, solo's.
++//   0x820D250C setupLoadFiles: the solo setup (guards, objects, objectives), not the empty multiplayer one
++//   0x8209F764 lvlStageLoad: solo player data (no handicaps, no multiplayer time or point limit)
++//   0x8209FA20 lvlManageMpGame: no multiplayer game-over rules
++//   0x820C0638 bondviewLoadSetupIntroSection: the mission's start pad, not a random multiplayer spawn
++//   0x820BF628 mp_respawn_handler: the same (ge_coop_respawn then moves the player to a partner)
++//   0x820BFA64 HUD tick: the "objective completed" messages
++void ge_coop_solo(PPCRegister& r3) {
++  if (g_players >= 2) r3.s64 = 1;
++}
++
++// 0x821033F0, the screen layout: r31 is the player count it splits the screen for (solo modes give 1).
++void ge_coop_screen(PPCRegister& r31) {
++  if (g_players >= 2) r31.s64 = g_players;
++}
++
++// 0x820CA110, entry of "player -> controller port": in a solo mode it gives every player the starting controller.
++bool ge_coop_pad(PPCRegister& r3) {
++  if (g_players < 2 || r3.u32 >= uint32_t(g_players)) return false;
++  r3.u64 = g_ports[r3.u32];
++  return true;  // return r3
++}
++
++// 0x82130278 and 0x8211E94C, before chrlvActionTick(r3 = chr): a guard's AI and actions aim at "the current player"
++// (chrCanSeeBond, chrGetDistanceToBond, the attacks...). Make that the nearest live player for this guard.
++void ge_coop_guard_pre(PPCRegister& r3) {
++  if (g_players < 2) return;
++  uint8_t* b = membase();
++  g_in_guard = true;
++  g_guard_saved = int(LD32(b, kCurPlayerNum));
++  const uint32_t chrprop = r3.u32 ? LD32(b, r3.u32 + kOffChrProp) : 0;
++  if (!chrprop) return;
++  const float x = LDF32(b, chrprop + kOffPos), y = LDF32(b, chrprop + kOffPos + 4), z = LDF32(b, chrprop + kOffPos + 8);
++  int best = -1;
++  float best_d = 0.f;
++  for (int i = 0; i < g_players; ++i) {
++    const uint32_t p = Player(b, i);
++    if (!Alive(b, p)) continue;
++    const uint32_t prop = LD32(b, p + kOffProp);
++    const float dx = LDF32(b, prop + kOffPos) - x, dy = LDF32(b, prop + kOffPos + 4) - y,
++                dz = LDF32(b, prop + kOffPos + 8) - z;
++    const float d = dx * dx + dy * dy + dz * dz;
++    if (best < 0 || d < best_d) best = i, best_d = d;
++  }
++  if (best >= 0 && best != g_guard_saved) SetCurPlayer(b, best);
++}
++
++// 0x8213027C and 0x8211E950, after it: back to the player the game had.
++void ge_coop_guard_post() {
++  if (!g_in_guard) return;
++  g_in_guard = false;
++  if (g_guard_saved >= 0 && g_guard_saved < g_players) {
++    uint8_t* b = membase();
++    if (int(LD32(b, kCurPlayerNum)) != g_guard_saved) SetCurPlayer(b, g_guard_saved);
++  }
++  g_guard_saved = -1;
++}
++
++// 0x820BF668, mp_respawn_handler, after it read the spawn pad (r30 = its floor tile, f30 = x, f29 = z): a co-op
++// player who comes back starts next to a live partner, not back at the mission's start. A death no longer counts as
++// the mission's failure once the player is back.
++void ge_coop_respawn(PPCRegister& r30, PPCRegister& f29, PPCRegister& f30) {
++  if (g_players < 2) return;
++  uint8_t* b = membase();
++  ST32(b, kBondKIA, 0);
++  const int me = int(LD32(b, kCurPlayerNum));
++  for (int i = 0; i < g_players; ++i) {
++    const uint32_t p = Player(b, i);
++    if (i == me || !Alive(b, p)) continue;
++    const uint32_t prop = LD32(b, p + kOffProp);
++    const uint32_t stan = LD32(b, prop + kOffStan);
++    if (!stan) continue;
++    r30.u64 = stan;
++    f30.f64 = LDF32(b, prop + kOffPos);
++    f29.f64 = LDF32(b, prop + kOffPos + 8);
++    REXKRNL_INFO("reEye co-op: player {} back, next to player {}", me + 1, i + 1);
++    return;
++  }
++  REXKRNL_INFO("reEye co-op: player {} back at the start", me + 1);
++}
++
++// 0x820BFC3C, a dead player's fade is over: solo goes to the death camera (then "mission failed"), multiplayer waits
++// for a button to respawn. In co-op the mission fails only when nobody is left standing.
++void ge_coop_dead(PPCRegister& r3) {
++  if (g_players < 2) return;
++  uint8_t* b = membase();
++  bool anyone = false;
++  for (int i = 0; i < g_players; ++i) anyone = anyone || Alive(b, Player(b, i));
++  r3.s64 = anyone ? 2 : 1;
++}
++
++// 0x820CDFA4 in the prop collision-size dispatcher, a player's prop (it replaces GoldenEye-Recomp's hook there,
++// which skips this in a network session): players don't block each other in co-op, so two can stand on the
++// mission's one start pad. Guards still bump into every player (g_in_guard).
++void ge_coop_collision(PPCRegister& r3) {
++  PPCContext* ctx = rex::runtime::ThreadState::Get()->context();
++  uint8_t* b = membase();
++  if (b[kNetFlag] != 0) return;
++  if (g_players >= 2 && !g_in_guard) {
++    const uint32_t cur = LD32(b, kCurPlayer);
++    if (cur && LD32(b, cur + kOffProp) != r3.u32) {
++      for (int i = 0; i < g_players; ++i) {
++        const uint32_t p = Player(b, i);
++        if (p && LD32(b, p + kOffProp) == r3.u32) return;  // another player: size 0 (zeroed on entry)
++      }
++    }
++  }
++  sub_820B3E90(*ctx, b);
++}

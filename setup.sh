@@ -27,6 +27,8 @@ if [ "$SRC" != --toolchain ]; then
 fi
 JOBS=${JOBS:-$(nproc)}
 export PATH=/usr/lib/llvm-18/bin:$PATH
+# the PS5 SDK's prospero-* wrappers take the newest LLVM they find; with clang 20 installed (below), keep them on 18
+export LLVM_CONFIG=/usr/bin/llvm-config-18
 for tool in git cmake ninja pkg-config clang-18 clang++-18 ld.lld llvm-objcopy-18 llvm-objdump-18 python3 patch zip; do
     command -v "$tool" >/dev/null || { echo "setup: $tool is missing (README.md, Building)"; exit 1; }
 done
@@ -39,6 +41,12 @@ pin() {
         { git -C "$dir" fetch --quiet origin && git -C "$dir" checkout --quiet --detach "$3"; }
 }
 mkdir -p "$DEPS"
+# git refuses a repository another user owns: say so before it fails halfway (deps/ after a run with sudo)
+if [ "$(id -u)" != 0 ] && [ -n "$(find "$DEPS" -maxdepth 2 ! -user "$(id -u)" -print -quit)" ]; then
+    echo "setup: some of $DEPS belongs to another user (an earlier run with sudo?). Take it back, then run this again:"
+    echo "       sudo chown -R $(id -u):$(id -g) '$DEPS'"
+    exit 1
+fi
 pin GoldenEye-Recomp https://github.com/SunJaycy/GoldenEye-Recomp.git fdee4d1f750aff4c3b5c6ba3d60f20281c21447d
 pin rexglue https://github.com/SunJaycy/GoldenEye-Recomp-rexglue.git 2824a80ecaa541084e1e1fa3e16c77b0d2f6d9e4 # 0.8.0
 # the SDK's submodules, all but the profiler (Tracy) and the tests (Catch2); its CMake always builds SDL3, which the
@@ -81,7 +89,22 @@ if [ ! -f "$VK/.deps/native/radv-release/lib/libvulkan_radeon.ps5.a" ] || [ ! -f
             echo "$zh  $za.download" | sha256sum --check --status && mv "$za.download" "$za" ||
             { rm -f "$za.download"; echo "setup: zlib $zv from GitHub didn't download or match; PS5_Vulkan tries zlib.net"; }
     fi
-    (cd "$REUNDR" && python3 tools/rebuild-deps.py --llvm-bin /usr/lib/llvm-18/bin --jobs "$JOBS")
+    # Its container builds as root in this folder, which belongs to you: git in there refuses the checkouts (PS5_Vulkan
+    # hides git's message and says the SDK "does not have" its pinned commit), so tell that git they are fine.
+    mkdir -p "$REUNDR/build"
+    sed "s#'-e','BUILD_JOBS='#'-e','GIT_CONFIG_COUNT=1','-e','GIT_CONFIG_KEY_0=safe.directory','-e','GIT_CONFIG_VALUE_0=*',&#" \
+        "$REUNDR/tools/rebuild-deps.py" > "$REUNDR/build/rebuild-deps-linux.py"
+    grep -q safe.directory "$REUNDR/build/rebuild-deps-linux.py" ||
+        { echo "setup: reUndr-ps5's tools/rebuild-deps.py changed; setup.sh can't adapt it"; exit 1; }
+    built=0
+    (cd "$REUNDR" && python3 build/rebuild-deps-linux.py --llvm-bin /usr/lib/llvm-18/bin --jobs "$JOBS") || built=$?
+    # what the container wrote is root's: hand it to the folder's owner, after a failed build too
+    if docker image inspect reundr-ps5-builder:local > /dev/null 2>&1; then
+        docker run --rm -v "$(cd "$REUNDR" && pwd -P):/reundr" reundr-ps5-builder:local \
+            chown -R --reference=/reundr /reundr/build ||
+            echo "setup: some files in $REUNDR/build still belong to root"
+    fi
+    [ "$built" = 0 ] || { echo "setup: reUndr-ps5's toolchain build failed (above)"; exit "$built"; }
 fi
 if [ ! -x "$REUNDR/build/ps5-native-tool" ]; then
     mkdir -p "$REUNDR/build"

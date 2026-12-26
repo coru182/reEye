@@ -100,8 +100,14 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
 - **The level loads as in solo** (`setupLoadFiles`): objects and monitors don't respawn once destroyed (0x820D0B88,
   0x820D1A84; multiplayer sets PROPSTATE_RESPAWN), the mission's own weapons (0x820D14B8), the solo "don't load"
   mask (0x820D2A78) and the mission's ammo crates (0x820D2EB8).
-- **Options with no profile** (0x820C2D04, 0x820C2ECC): auto-aim and the crosshair are on in co-op for a controller
-  nobody signed in on.
+- **Options with no profile**: the on/off options are bits of the profile on the player's controller, getter(player)
+  0x820C2C28 (3, Look Up/Down: Upright), 0x820C2CC0 (4, auto-aim), 0x820C2DF0 (5), 0x820C2E88 (6, crosshair),
+  0x820C2D58 (7), 0x820C2F20 (8), 0x820C2FB8 (9), 0x820C3050 (0x12), each with a setter(player, value) 0x58 bytes
+  on. Only the first controller has a profile, so for the other players the hooks keep the setters' values and
+  answer the getters' "no profile" return (getter + 0x44) with them: Upright (`ge_look_upright`), auto-aim and the
+  crosshair on until the player picks.
+- **The sky** (0x821181DC): the frame's sky and fog setup reads the current player once (Dam's fog follows height);
+  in co-op it reads player 1.
 - **No multiplayer pause menu** (0x8213C158, its tick, with the count in r26).
 - **Guards tick once a frame** (around `chrTick` in `propsTick`, 0x820CFBE8 and 0x820CFBF0): the level draws once
   per player and each draw runs `propsTick`, which ticks the guards by `g_ClockTimer`. In views after the frame's

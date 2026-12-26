@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.1
+
+Co-op fixes from the first test on a console:
+
+- **Co-op or one player, on the difficulty menu.** A line above "DIFFICULTY:" says whether the mission starts in
+  co-op and for how many players; Triangle on any controller changes it. `ge_coop` is now the choice the menu
+  starts with.
+- **Guards at their normal speed.** The level draws once per player, and each draw ticked every guard (AI, moves,
+  animation): with two players they ran twice as fast. They now tick in the first player's view only, as
+  multiplayer already did for objects.
+- **Guards' hits work as in solo.** The damage code took its multiplayer branch, which counted each hit and kill
+  for "player -1" (the guard), outside the players' arrays.
+- **No "kill count" or "died" messages** in co-op.
+- **Crosshair and auto-aim back.** They followed multiplayer's per-player options, which the solo player data turns
+  off; now each player's own options (on for a controller with no profile).
+- **Start opens the watch** (objectives, options) for the player who presses it, instead of the multiplayer pause
+  menu.
+
 ## 0.2.0
 
 - **Co-op missions (experimental).** With two to four controllers on when a solo mission starts, the mission is

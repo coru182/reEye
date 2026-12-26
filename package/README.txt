@@ -29,7 +29,8 @@ Split screen (up to 4 players): sign a PS5 user in on each extra controller (pre
 a guest is fine). Controllers 2 to 4 go to those users in turn.
 Co-op missions (experimental): with two or more controllers on when a solo mission starts, it is played in split
 screen, one player per controller. Guards go after the nearest player. A player who goes down comes back next to a
-partner with Cross or R2; the mission fails only when everyone is down at once. ge_coop = false turns it off.
+partner with Cross or R2; the mission fails only when everyone is down at once. On the difficulty menu, Triangle
+switches between co-op and one player. Start opens the watch for the player who presses it.
 
 Settings
 --------
@@ -37,7 +38,7 @@ Put them in /data/reeye/ge.toml (create it over FTP), one "name = value" per lin
   resolution_scale = 3          the game draws at 1280x720 times this: 3 = 4K (default), 2 = 1440p, 1 = 720p
   ps5_output_height = 2160      the picture sent to the TV: 2160 (default), 1440 or 1080
   ge_look_upright = true        Look Up/Down set to Upright (default); false keeps the game's own setting
-  ge_coop = true                co-op missions with more than one controller on (default); false = always solo
+  ge_coop = true                the difficulty menu starts on co-op (default); false = on one player
   ge_coop_players = 4           the most players in a co-op mission (2 to 4)
   async_shader_compilation = false
                                 true compiles shaders in the background (no pauses, but frames that need one

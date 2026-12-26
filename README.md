@@ -163,7 +163,8 @@ sudo apt install git cmake ninja-build clang-18 lld-18 llvm-18 llvm-18-dev zlib1
     pkg-config libgtk-3-dev libx11-xcb-dev clang-20
 ```
 
-and Docker, for reUndr-ps5's PS5 toolchain. You also need the game's extracted XBLA files (a folder with
+and Docker, for reUndr-ps5's PS5 toolchain (run `setup.sh` as your normal user, in the `docker` group, not with
+`sudo`). You also need the game's extracted XBLA files (a folder with
 `default.xex`): the game's code is recompiled from your own copy.
 
 ```sh

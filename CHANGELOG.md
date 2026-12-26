@@ -15,6 +15,9 @@ Co-op fixes from the first test on a console:
 - **No "kill count" or "died" messages** in co-op.
 - **Crosshair and auto-aim back.** They followed multiplayer's per-player options, which the solo player data turns
   off; now each player's own options (on for a controller with no profile).
+- **Objectives can be completed.** The level loaded with multiplayer's object rules: destroyed objects came back
+  (shot alarms reappeared on the Dam), the ground weapons came from the multiplayer weapon set, ammo crates had
+  multiplayer amounts, and the "don't load with 2 players" flags applied. The level now loads as in solo.
 - **Start opens the watch** (objectives, options) for the player who presses it, instead of the multiplayer pause
   menu.
 

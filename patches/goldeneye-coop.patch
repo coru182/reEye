@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,155 @@
+@@ -310,3 +310,176 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -161,6 +161,27 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +address = 0x8213C158
 +name = "ge_coop_mpmenu"
 +registers = ["r26"]
++# the level loads as in solo: no respawning objects, the mission's weapons and objects
++[[midasm_hook]]
++address = 0x820D0B88
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820D1A84
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820D14B8
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820D2A78
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820D2EB8
++name = "ge_coop_solo"
++registers = ["r3"]
 +# players pass through each other (replaces ge_ce_mp_collision, which did this only online)
 +[[midasm_hook]]
 +address = 0x820CDFA4
@@ -171,7 +192,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,355 @@
+@@ -0,0 +1,360 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -356,6 +377,11 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +//   0x820BDE30 the crosshair: the player's own "sight on-screen" option, not multiplayer's (off in solo data)
 +//   0x820B0838 0x820B08F8 auto-aim: the player's own option, not multiplayer's (off in solo data)
 +//   0x820B9E20 bondviewProcessInput: Start opens the watch (objectives, options), for whoever presses it
++//   0x820D0B88 0x820D1A84 setupLoadFiles: objects and monitors don't come back after they're destroyed (multiplayer's
++//              PROPSTATE_RESPAWN: shot alarms came back, so "neutralize all alarms" could not be completed)
++//   0x820D14B8 the mission's own weapons, not the multiplayer weapon set
++//   0x820D2A78 the solo "don't load" mask, not "don't load with 2/3/4 players or in multiplayer"
++//   0x820D2EB8 ammo crates with the mission's quantities
 +void ge_coop_solo(PPCRegister& r3) {
 +  if (g_players >= 2) r3.s64 = 1;
 +}

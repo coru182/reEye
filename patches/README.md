@@ -88,6 +88,9 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   with the shooter, -1 for a guard), no "kill count"/"died" messages (0x820A6704, 0x820A6964, 0x820A6A5C), the
   player's own crosshair and auto-aim options (0x820BDE30, 0x820B0838, 0x820B08F8; the solo player data turns
   multiplayer's off) and the watch on Start (0x820B9E20). Everything that loops over the players sees the real count.
+- **The level loads as in solo** (`setupLoadFiles`): objects and monitors don't respawn once destroyed (0x820D0B88,
+  0x820D1A84; multiplayer sets PROPSTATE_RESPAWN), the mission's own weapons (0x820D14B8), the solo "don't load"
+  mask (0x820D2A78) and the mission's ammo crates (0x820D2EB8).
 - **Options with no profile** (0x820C2D04, 0x820C2ECC): auto-aim and the crosshair are on in co-op for a controller
   nobody signed in on.
 - **No multiplayer pause menu** (0x8213C158, its tick, with the count in r26).

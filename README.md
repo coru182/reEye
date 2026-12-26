@@ -112,7 +112,7 @@ co-op and one player. It's new and still being tested:
   when everyone is down at the same time.
 - Players pass through each other, and there is no intro flyby.
 - Start opens the watch (objectives, options) for the player who presses it, full screen, and pauses everyone. That
-  player uses it with their own controller (their own control style, too), and only they can close it.
+  player uses it with their own controller (their own control style and options, too), and only they can close it.
 
 ## Settings
 

@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,257 @@
+@@ -310,3 +310,350 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -129,15 +129,103 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +address = 0x820B08F8
 +name = "ge_coop_solo"
 +registers = ["r3"]
-+# auto-aim and crosshair on for a player with no profile
++# each player keeps their own options (Look Up/Down, auto-aim, the crosshair...) when their controller has no profile
++[[midasm_hook]]
++address = 0x820C2C28
++name = "ge_coop_option_player"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820C2C6C
++name = "ge_coop_option_got_3"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820C2C80
++name = "ge_coop_option_set_3"
++registers = ["r3", "r4"]
++[[midasm_hook]]
++address = 0x820C2CC0
++name = "ge_coop_option_player"
++registers = ["r3"]
 +[[midasm_hook]]
 +address = 0x820C2D04
-+name = "ge_coop_option_default"
++name = "ge_coop_option_got_4"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820C2D18
++name = "ge_coop_option_set_4"
++registers = ["r3", "r4"]
++[[midasm_hook]]
++address = 0x820C2DF0
++name = "ge_coop_option_player"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820C2E34
++name = "ge_coop_option_got_5"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820C2E48
++name = "ge_coop_option_set_5"
++registers = ["r3", "r4"]
++[[midasm_hook]]
++address = 0x820C2E88
++name = "ge_coop_option_player"
 +registers = ["r3"]
 +[[midasm_hook]]
 +address = 0x820C2ECC
-+name = "ge_coop_option_default"
++name = "ge_coop_option_got_6"
 +registers = ["r3"]
++[[midasm_hook]]
++address = 0x820C2EE0
++name = "ge_coop_option_set_6"
++registers = ["r3", "r4"]
++[[midasm_hook]]
++address = 0x820C2D58
++name = "ge_coop_option_player"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820C2D9C
++name = "ge_coop_option_got_7"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820C2DB0
++name = "ge_coop_option_set_7"
++registers = ["r3", "r4"]
++[[midasm_hook]]
++address = 0x820C2F20
++name = "ge_coop_option_player"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820C2F64
++name = "ge_coop_option_got_8"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820C2F78
++name = "ge_coop_option_set_8"
++registers = ["r3", "r4"]
++[[midasm_hook]]
++address = 0x820C2FB8
++name = "ge_coop_option_player"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820C2FFC
++name = "ge_coop_option_got_9"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820C3010
++name = "ge_coop_option_set_9"
++registers = ["r3", "r4"]
++[[midasm_hook]]
++address = 0x820C3050
++name = "ge_coop_option_player"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820C3094
++name = "ge_coop_option_got_12"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820C30A8
++name = "ge_coop_option_set_12"
++registers = ["r3", "r4"]
 +# guards tick once per frame, in the first player's view
 +[[midasm_hook]]
 +address = 0x820CFBE8
@@ -258,6 +346,11 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +address = 0x820A05B8
 +name = "ge_coop_joy"
 +registers = ["r3"]
++# Dam's sky and fog, set once a frame from the current player (the last of a shuffled loop): from player 1
++[[midasm_hook]]
++address = 0x821181DC
++name = "ge_coop_sky_player"
++registers = ["r11"]
 +# a dead co-op player comes back only when a partner revives them
 +[[midasm_hook]]
 +address = 0x820BFD2C
@@ -273,7 +366,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,544 @@
+@@ -0,0 +1,609 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -309,6 +402,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +
 +REXCVAR_DEFINE_BOOL(ge_coop, true, "Co-op",
 +                    "Solo missions in split screen, one player per controller that is on when the mission starts");
++REXCVAR_DECLARE(bool, ge_look_upright);  // ge_hooks.cpp: Look Up/Down starts on Upright
 +REXCVAR_DEFINE_INT32(ge_coop_players, 4, "Co-op", "The most players in a co-op mission (2 to 4)");
 +// ge_coop is the choice the difficulty menu starts with; Triangle on that menu changes it until the game closes.
 +
@@ -496,11 +590,65 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  if (g_players >= 2) r31.s64 = WatchPlayer() >= 0 ? 1 : g_players;
 +}
 +
-+// 0x820C2D04 and 0x820C2ECC, the auto-aim and "sight on-screen" options of a player with no profile (a controller
-+// nobody signed in on): those are off, so in co-op turn them on, as solo's defaults are.
-+void ge_coop_option_default(PPCRegister& r3) {
-+  if (g_players >= 2) r3.s64 = 1;
++// A player's on/off options (Look Up/Down, auto-aim, aim control, the crosshair, look ahead...) are bits of the
++// profile on that player's controller: getter(player) reads bit N of it, setter(player, value) writes it. Only the
++// first controller has a profile in reEye, so for the others the getter gave "off" (Look Up/Down: Reverse, whatever
++// they chose) and the setter wrote nowhere. Here those players keep their own options.
++namespace {
++constexpr int kOptions = 0x13;
++int8_t g_option[4][kOptions] = {};  // 0 off, 1 on, -1 not chosen yet
++bool g_option_init = false;
++uint32_t g_option_player = 0;  // the player of the getter running now
++
++int8_t& Option(uint32_t player, int n) {
++  if (!g_option_init) {
++    g_option_init = true;
++    std::memset(g_option, -1, sizeof g_option);
++  }
++  return g_option[player & 3][n];
 +}
++
++// With no choice made: Upright as ge_look_upright says (as the first player's profile gets), auto-aim and the
++// crosshair on (solo's defaults), the rest off (the game's own answer with no profile).
++int OptionDefault(int n) {
++  switch (n) {
++    case 3: return REXCVAR_GET(ge_look_upright) ? 1 : 0;
++    case 4:
++    case 6: return 1;
++    default: return 0;
++  }
++}
++
++void OptionGot(PPCRegister& r3, int n) {
++  if (g_players < 2) return;
++  const int8_t v = Option(g_option_player, n);
++  r3.u64 = v >= 0 ? uint64_t(v) : uint64_t(OptionDefault(n));
++}
++
++// setter(player r3, value r4): the bit is set when value == 1.
++void OptionSet(PPCRegister& r3, PPCRegister& r4, int n) {
++  if (r3.u32 >= 4) return;
++  Option(r3.u32, n) = r4.u32 == 1 ? 1 : 0;
++}
++}  // namespace
++
++// The getters' entries (r3 = player): 0x820C2C28 (option 3, Look Up/Down: Upright), 0x820C2CC0 (4, auto-aim),
++// 0x820C2DF0 (5), 0x820C2E88 (6, the crosshair), 0x820C2D58 (7), 0x820C2F20 (8), 0x820C2FB8 (9), 0x820C3050 (0x12).
++void ge_coop_option_player(PPCRegister& r3) { g_option_player = r3.u32; }
++
++// Each getter's "no profile" return (after li r3,0) and each setter's entry.
++#define GE_COOP_OPTION(n)                                                                     \
++  void ge_coop_option_got_##n(PPCRegister& r3) { OptionGot(r3, 0x##n); }                       \
++  void ge_coop_option_set_##n(PPCRegister& r3, PPCRegister& r4) { OptionSet(r3, r4, 0x##n); }
++GE_COOP_OPTION(3)
++GE_COOP_OPTION(4)
++GE_COOP_OPTION(5)
++GE_COOP_OPTION(6)
++GE_COOP_OPTION(7)
++GE_COOP_OPTION(8)
++GE_COOP_OPTION(9)
++GE_COOP_OPTION(12)
++#undef GE_COOP_OPTION
 +
 +// 0x820CFBE8 and 0x820CFBF0, around chrTick(r3 = prop) in propsTick. The level draws once per player, and each
 +// draw runs propsTick, which ticks every guard's AI, moves and animation by g_ClockTimer: with two players the
@@ -660,6 +808,16 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  if (cur >= uint32_t(g_players)) return;
 +  const uint32_t p = Player(b, int(cur));
 +  if (p && LD32(b, p + kOffWatch) != 0) r3.u64 = g_ports[cur];
++}
++
++// 0x821181DC, the frame's sky and fog setup (once a frame, before lvlRender), after it loads g_CurrentPlayer (r11)
++// for Dam's fog, which follows that player's height. The current player there is whoever the last player loop took,
++// in an order shuffled every frame, so in a split screen the sky changed from frame to frame. In co-op it follows the
++// first player, every frame.
++void ge_coop_sky_player(PPCRegister& r11) {
++  if (g_players < 2) return;
++  const uint32_t p = Player(membase(), 0);
++  if (p) r11.u64 = p;
 +}
 +
 +// 0x820CA110, entry of "player -> controller port": in a solo mode it gives every player the starting controller.

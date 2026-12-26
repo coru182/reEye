@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.4
+
+- **Each player's own options.** Look Up/Down, auto-aim, aim control, the crosshair and the other on/off options are
+  kept in the profile of the player's controller, and only the first controller has one: player 2's Look Up/Down read
+  as Reverse whatever they picked, and their changes went nowhere. Players 2 to 4 now keep their own (Look Up/Down
+  starts on Upright, as `ge_look_upright` says).
+- **Dam's sky in split screen.** Its fog is set once a frame from the current player, whoever the last player loop
+  took in a shuffled order, so the sky changed from frame to frame. It follows player 1 now.
+
 ## 0.2.3
 
 - **Revive a partner.** A co-op player who goes down stays down until a partner stands next to their body for

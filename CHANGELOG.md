@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.2
+
+- **Co-op or one player, on the main menu.** SELECT MISSION reads "SELECT MISSION: 2 PLAYERS" when the missions
+  start in co-op, and its hint says which; Triangle changes it there or on the difficulty menu.
+- **The menu text shows.** The game's text is UTF-16; 0.2.1 wrote its co-op line in ASCII, which showed as a row of
+  boxes on the difficulty menu (and hid "DIFFICULTY:").
+- **The pause watch full screen.** Its text is laid out for the whole screen and ran off the top half. While a
+  co-op player has the watch up, only that player is drawn, full screen.
+
 ## 0.2.1
 
 Co-op fixes from the first test on a console:

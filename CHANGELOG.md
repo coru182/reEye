@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.3
+
+- **Revive a partner.** A co-op player who goes down stays down until a partner stands next to their body for
+  2.5 seconds; then they're back up there. The partners get a message when someone is down, while reviving, and when
+  they're back up. The mission still fails if everyone is down at once.
+- **The watch, full screen, without flicker.** The frame has three player loops (the level, its second pass, and the
+  HUD and watch overlay), each in an order shuffled every frame; 0.2.2 changed only the first, so the screen showed the
+  watch or the other player's view at random. All three draw only the watch's player now.
+- **Each player's watch is their own.** The watch menus read "controller 1": now the controller of the player whose
+  watch is up, so each player pages it, picks their own control style and closes it with their own controller. Only
+  the player who paused can close the watch, and Start does nothing for the others while it's up.
+- **The pause holds.** Each player's watch tick turned the game's pause on or off, and the last one ticked won, so the
+  game could keep running behind the watch. It's paused while anyone's watch is up.
+- **"CO-OP MISSION"** in place of SELECT MISSION when the missions start in co-op: "SELECT MISSION: 2 PLAYERS" was
+  too long and wrapped onto the next entry.
+
 ## 0.2.2
 
 - **Co-op or one player, on the main menu.** SELECT MISSION reads "SELECT MISSION: 2 PLAYERS" when the missions

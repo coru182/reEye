@@ -77,9 +77,12 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
 
 - **More players** (0x820AE1C0, the stage start): one per controller that is on, the starting controller first, when
   a solo mission starts in co-op.
-- **Co-op or one player** (0x820F8098, the difficulty menu, after it gets "DIFFICULTY:"): the text becomes a co-op
-  line (in a system-heap buffer) plus the original; Triangle on any controller changes the choice. `ge_coop` is the
-  choice it starts with.
+- **Co-op or one player**: the main menu (`sub_820F7968`, entry 0) gets ": 2 PLAYERS" after SELECT MISSION
+  (0x820F7B0C) and a hint saying the choice (0x820F7C84); the difficulty menu gets a line before "DIFFICULTY:"
+  (0x820F8098). The menus' text is UTF-16BE; the new text goes in system-heap buffers. Triangle on any controller
+  changes the choice; `ge_coop` is the one it starts with.
+- **The watch full screen** (0x8209EC58 and 0x8209EC90 in the level's draw loop, and the screen layout): while a
+  player's `watch_animation_state` (+0x2E8) is set, the layout is the solo one and the loop draws that player only.
 - **Solo rules** at the `cmpwi r3,1` after a `getPlayerCount()` that chooses solo or multiplayer: the solo setup
   with guards and objectives (`setupLoadFiles`, 0x820D250C), solo player data with no time or point limit
   (`lvlStageLoad`, 0x8209F764), no multiplayer game-over rules (`lvlManageMpGame`, 0x8209FA20), the mission's start

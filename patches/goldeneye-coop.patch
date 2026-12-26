@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,176 @@
+@@ -310,3 +310,194 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -182,6 +182,24 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +address = 0x820D2EB8
 +name = "ge_coop_solo"
 +registers = ["r3"]
++# the main menu shows the choice on SELECT MISSION (Triangle changes it)
++[[midasm_hook]]
++address = 0x820F7B0C
++name = "ge_coop_main_label"
++registers = ["r3", "r26"]
++[[midasm_hook]]
++address = 0x820F7C84
++name = "ge_coop_main_hint"
++registers = ["r3", "r26"]
++# the pause watch full screen: only its player is drawn while it is up
++[[midasm_hook]]
++address = 0x8209EC58
++name = "ge_coop_render_count"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x8209EC90
++name = "ge_coop_render_player"
++registers = ["r3"]
 +# players pass through each other (replaces ge_ce_mp_collision, which did this only online)
 +[[midasm_hook]]
 +address = 0x820CDFA4
@@ -192,7 +210,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,360 @@
+@@ -0,0 +1,437 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -252,6 +270,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +// player struct
 +constexpr uint32_t kOffProp = 0x1ACu;      // ->prop
 +constexpr uint32_t kOffBondDead = 0x1E0u;  // ->bonddead
++constexpr uint32_t kOffWatch = 0x2E8u;     // ->watch_animation_state (0 = no watch)
 +// prop struct
 +constexpr uint32_t kOffPos = 0x0Cu;   // ->pos (x, y, z)
 +constexpr uint32_t kOffStan = 0x18u;  // ->stan (the floor tile under it)
@@ -392,9 +411,11 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  if (g_players >= 2) r26.s64 = 1;
 +}
 +
++int WatchPlayer();
++
 +// 0x821033F0, the screen layout: r31 is the player count it splits the screen for (solo modes give 1).
 +void ge_coop_screen(PPCRegister& r31) {
-+  if (g_players >= 2) r31.s64 = g_players;
++  if (g_players >= 2) r31.s64 = WatchPlayer() >= 0 ? 1 : g_players;
 +}
 +
 +// 0x820C2D04 and 0x820C2ECC, the auto-aim and "sight on-screen" options of a player with no profile (a controller
@@ -430,34 +451,108 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  ST32(membase(), kClockTimer, g_tick_clock);
 +}
 +
-+// 0x820F8098, the difficulty menu, after langGet("DIFFICULTY:\n") (r3): a line above it for co-op or one player,
-+// which Triangle changes. The game starts a co-op mission when it is on and two or more controllers are on.
-+void ge_coop_menu_text(PPCRegister& r3) {
-+  static uint32_t text = 0;  // guest buffer
++// The menus' text is UTF-16 (big-endian, like the guest). Writes `ascii`, then the guest string at `orig_ga` (if not
++// 0), into a guest buffer of its own (one per call site), and returns that buffer's address.
++uint32_t MenuText(uint32_t& buffer, const char* ascii, uint32_t orig_ga, bool orig_first = false) {
++  constexpr uint32_t kChars = 160;
 +  auto* mem = rex::system::kernel_state()->memory();
-+  if (!text) text = mem->SystemHeapAlloc(256);
-+  if (!text || !r3.u32) return;
-+  if (TrianglePressed()) {
-+    g_menu_coop = CoopChosen() ? 0 : 1;
-+    REXKRNL_INFO("reEye co-op: menu choice {}", g_menu_coop ? "co-op" : "one player");
-+  }
-+  char line[96];
++  if (!buffer) buffer = mem->SystemHeapAlloc(kChars * 2);
++  if (!buffer) return orig_ga;
++  uint8_t* out = mem->TranslateVirtual<uint8_t*>(buffer);
++  uint32_t n = 0;
++  auto put = [&](uint16_t c) {
++    if (n < kChars - 1) out[2 * n] = uint8_t(c >> 8), out[2 * n + 1] = uint8_t(c), ++n;
++  };
++  auto put_orig = [&] {
++    if (!orig_ga) return;
++    const uint8_t* in = mem->TranslateVirtual<const uint8_t*>(orig_ga);
++    for (uint32_t i = 0; i < kChars; ++i) {
++      const uint16_t c = uint16_t(in[2 * i] << 8 | in[2 * i + 1]);
++      if (!c) break;
++      put(c);
++    }
++  };
++  if (orig_first) put_orig();
++  for (const char* a = ascii; *a; ++a) put(uint8_t(*a));
++  if (!orig_first) put_orig();
++  out[2 * n] = out[2 * n + 1] = 0;
++  return buffer;
++}
++
++// Triangle (any controller) on a menu that shows the choice switches co-op and one player.
++void MenuToggle() {
++  if (!TrianglePressed()) return;
++  g_menu_coop = CoopChosen() ? 0 : 1;
++  REXKRNL_INFO("reEye co-op: menu choice {}", g_menu_coop ? "co-op" : "one player");
++}
++
++// The choice in words, for the menus.
++void ChoiceLine(char* line, size_t size) {
 +  const int n = PortsOn();
 +  if (!CoopChosen()) {
-+    std::snprintf(line, sizeof line, "Co-op: OFF. Press Triangle to turn it on.\n");
++    std::snprintf(line, size, "One player. Triangle: split screen.");
 +  } else if (n >= 2) {
-+    std::snprintf(line, sizeof line, "Co-op: ON, %d players. Triangle turns it off.\n", n);
++    std::snprintf(line, size, "Split screen for %d players. Triangle: one player.", n);
 +  } else {
-+    std::snprintf(line, sizeof line, "Co-op: ON, turn on a 2nd controller.\n");
++    std::snprintf(line, size, "Split screen: turn on a 2nd controller. Triangle: one player.");
 +  }
-+  const char* orig = mem->TranslateVirtual<const char*>(r3.u32);
-+  char* out = mem->TranslateVirtual<char*>(text);
-+  const size_t len = std::strlen(line);
-+  std::memcpy(out, line, len);
-+  size_t i = 0;
-+  while (orig[i] && len + i < 255) out[len + i] = orig[i], ++i;
-+  out[len + i] = 0;
-+  r3.u64 = text;
++}
++
++// 0x820F8098, the difficulty menu, after langGet("DIFFICULTY:\n") (r3): the choice on a line above it.
++void ge_coop_menu_text(PPCRegister& r3) {
++  static uint32_t buffer = 0;
++  if (!r3.u32) return;
++  MenuToggle();
++  char line[96];
++  ChoiceLine(line, sizeof line - 1);
++  std::strcat(line, "\n");
++  r3.u64 = MenuText(buffer, line, r3.u32);
++}
++
++// The main menu (sub_820F7968, one pass per entry r26; entry 0 is SELECT MISSION):
++// 0x820F7B0C, after langGet(the entry's name) (r3): "SELECT MISSION: 2 PLAYERS" when the missions start in co-op.
++void ge_coop_main_label(PPCRegister& r3, PPCRegister& r26) {
++  static uint32_t buffer = 0;
++  if (r26.u32 != 0 || !r3.u32) return;
++  MenuToggle();
++  const int n = PortsOn();
++  if (!CoopChosen() || n < 2) return;
++  char tail[32];
++  std::snprintf(tail, sizeof tail, ": %d PLAYERS", n);
++  r3.u64 = MenuText(buffer, tail, r3.u32, true);
++}
++
++// 0x820F7C84, after langGet(the highlighted entry's hint) (r3): SELECT MISSION's says co-op or one player.
++void ge_coop_main_hint(PPCRegister& r3, PPCRegister& r26) {
++  static uint32_t buffer = 0;
++  if (r26.u32 != 0 || !r3.u32) return;
++  char line[96];
++  ChoiceLine(line, sizeof line);
++  r3.u64 = MenuText(buffer, line, 0);
++}
++
++// The pause watch draws for the full screen (its text is placed for 640x480), so in a split screen it ran off its
++// player's half. While a co-op player has the watch up (the game is paused), the screen layout is the solo one and
++// the level loop draws only that player, full screen.
++int WatchPlayer() {
++  if (g_players < 2) return -1;
++  uint8_t* b = membase();
++  for (int i = 0; i < g_players; ++i) {
++    const uint32_t p = Player(b, i);
++    if (p && LD32(b, p + kOffWatch) != 0) return i;
++  }
++  return -1;
++}
++
++// 0x8209EC58, the level's draw loop, after getPlayerCount() (r3): one view while the watch is up.
++void ge_coop_render_count(PPCRegister& r3) {
++  if (WatchPlayer() >= 0) r3.s64 = 1;
++}
++
++// 0x8209EC90, before set_cur_player(get_nth_player_from_shuffled(i)) (r3): that view is the watch's player.
++void ge_coop_render_player(PPCRegister& r3) {
++  const int w = WatchPlayer();
++  if (w >= 0) r3.s64 = w;
 +}
 +
 +// 0x820CA110, entry of "player -> controller port": in a solo mode it gives every player the starting controller.

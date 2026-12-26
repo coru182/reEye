@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,194 @@
+@@ -310,3 +310,257 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -152,10 +152,10 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +address = 0x820F8098
 +name = "ge_coop_menu_text"
 +registers = ["r3"]
-+# Start opens the watch, not the multiplayer pause menu
++# Start opens the watch, not the multiplayer pause menu, and not while another player has theirs up
 +[[midasm_hook]]
 +address = 0x820B9E20
-+name = "ge_coop_solo"
++name = "ge_coop_watch_start"
 +registers = ["r3"]
 +[[midasm_hook]]
 +address = 0x8213C158
@@ -200,6 +200,69 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +address = 0x8209EC90
 +name = "ge_coop_render_player"
 +registers = ["r3"]
++[[midasm_hook]]
++address = 0x8209EE78
++name = "ge_coop_render_player"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x8218930C
++name = "ge_coop_render_count"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x82189324
++name = "ge_coop_render_player"
++registers = ["r3"]
++# the game stays paused while any co-op player has the watch up (each player's watch tick set it, the last one won)
++[[midasm_hook]]
++address = 0x8209F57C
++name = "ge_coop_lock"
++registers = ["r3"]
++# the watch menus read "controller 1": in co-op, the controller of the player whose watch is up
++[[midasm_hook]]
++address = 0x820A0148
++name = "ge_coop_joy"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820A01C8
++name = "ge_coop_joy"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820A0248
++name = "ge_coop_joy"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820A02C8
++name = "ge_coop_joy"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820A0348
++name = "ge_coop_joy"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820A03C8
++name = "ge_coop_joy"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820A0448
++name = "ge_coop_joy"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820A04C8
++name = "ge_coop_joy"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820A0548
++name = "ge_coop_joy"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820A05B8
++name = "ge_coop_joy"
++registers = ["r3"]
++# a dead co-op player comes back only when a partner revives them
++[[midasm_hook]]
++address = 0x820BFD2C
++name = "ge_coop_revive"
++registers = ["r3"]
 +# players pass through each other (replaces ge_ce_mp_collision, which did this only online)
 +[[midasm_hook]]
 +address = 0x820CDFA4
@@ -210,7 +273,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,437 @@
+@@ -0,0 +1,544 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -266,6 +329,10 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +constexpr uint32_t kStageTitle = 0x5A;          // LEVELID_TITLE
 +constexpr uint32_t kClockTimer = 0x82F1E710u;   // g_ClockTimer: frames this tick (0 = paused)
 +constexpr uint32_t kGlobalTimer = 0x82F1E718u;  // g_GlobalTimer: frames since the stage started
++constexpr int kWatchOpen = 5;                  // WATCH_ANIMATION_0x5: the watch menu is up (the game is paused)
++constexpr int kWatchClosing = 0xC;             // WATCH_ANIMATION_0xc: closing it (still paused)
++constexpr float kReviveReach = 200.f;          // how near a partner stands to revive (about 2 m)
++constexpr uint32_t kReviveFrames = 150;        // and for how long (2.5 s of game time at 60 frames a second)
 +
 +// player struct
 +constexpr uint32_t kOffProp = 0x1ACu;      // ->prop
@@ -286,6 +353,8 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +int g_tick_player = -1;       // the player of that view
 +bool g_tick_held = false;     // g_ClockTimer is zeroed for this guard tick
 +uint32_t g_tick_clock = 0;    // and its value
++uint32_t g_revive[4] = {};    // a dead player's revive progress, in frames
++bool g_down_told[4] = {};     // their partners were told they are down
 +
 +inline uint8_t* membase() { return rex::system::kernel_state()->memory()->virtual_membase(); }
 +inline uint32_t LD32(uint8_t* b, uint32_t ga) {
@@ -363,6 +432,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  g_tick_frame = ~0u;
 +  g_tick_player = -1;
 +  g_tick_held = false;
++  for (int i = 0; i < 4; ++i) g_revive[i] = 0, g_down_told[i] = false;
 +  if (!CoopChosen() || stage == kStageTitle || LD32(b, kGameMode) == 2 || b[kNetFlag] != 0 ||
 +      r31.s32 > 1) {
 +    if (was) REXKRNL_INFO("reEye co-op: off for stage {:#x}", stage);
@@ -395,7 +465,6 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +//   0x820A6704 0x820A6964 0x820A6A5C the kill, death and suicide counts: no "kill count" or "died" messages
 +//   0x820BDE30 the crosshair: the player's own "sight on-screen" option, not multiplayer's (off in solo data)
 +//   0x820B0838 0x820B08F8 auto-aim: the player's own option, not multiplayer's (off in solo data)
-+//   0x820B9E20 bondviewProcessInput: Start opens the watch (objectives, options), for whoever presses it
 +//   0x820D0B88 0x820D1A84 setupLoadFiles: objects and monitors don't come back after they're destroyed (multiplayer's
 +//              PROPSTATE_RESPAWN: shot alarms came back, so "neutralize all alarms" could not be completed)
 +//   0x820D14B8 the mission's own weapons, not the multiplayer weapon set
@@ -405,13 +474,22 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  if (g_players >= 2) r3.s64 = 1;
 +}
 +
++int WatchPlayer();
++
++// 0x820B9E20 bondviewProcessInput, getPlayerCount() == 1 before Start opens or closes the watch (multiplayer has its
++// pause menu there): in co-op, the watch, for the player who pressed Start, unless another player has theirs up. Only
++// the player who paused can close it.
++void ge_coop_watch_start(PPCRegister& r3) {
++  if (g_players < 2) return;
++  const int w = WatchPlayer();
++  r3.s64 = (w < 0 || w == int(LD32(membase(), kCurPlayerNum))) ? 1 : 0;
++}
++
 +// 0x8213C158, the multiplayer pause menu's tick (r26 = player count; 1 skips it): no multiplayer menu in co-op,
 +// Start opens the watch instead.
 +void ge_coop_mpmenu(PPCRegister& r26) {
 +  if (g_players >= 2) r26.s64 = 1;
 +}
-+
-+int WatchPlayer();
 +
 +// 0x821033F0, the screen layout: r31 is the player count it splits the screen for (solo modes give 1).
 +void ge_coop_screen(PPCRegister& r31) {
@@ -510,16 +588,14 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +}
 +
 +// The main menu (sub_820F7968, one pass per entry r26; entry 0 is SELECT MISSION):
-+// 0x820F7B0C, after langGet(the entry's name) (r3): "SELECT MISSION: 2 PLAYERS" when the missions start in co-op.
++// 0x820F7B0C, after langGet(the entry's name) (r3): "CO-OP MISSION" for SELECT MISSION when the missions start in
++// co-op (no longer than the original: a longer name wraps onto the next entry).
 +void ge_coop_main_label(PPCRegister& r3, PPCRegister& r26) {
 +  static uint32_t buffer = 0;
 +  if (r26.u32 != 0 || !r3.u32) return;
 +  MenuToggle();
-+  const int n = PortsOn();
-+  if (!CoopChosen() || n < 2) return;
-+  char tail[32];
-+  std::snprintf(tail, sizeof tail, ": %d PLAYERS", n);
-+  r3.u64 = MenuText(buffer, tail, r3.u32, true);
++  if (!CoopChosen() || PortsOn() < 2) return;
++  r3.u64 = MenuText(buffer, "CO-OP MISSION", 0);
 +}
 +
 +// 0x820F7C84, after langGet(the highlighted entry's hint) (r3): SELECT MISSION's says co-op or one player.
@@ -533,7 +609,9 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +
 +// The pause watch draws for the full screen (its text is placed for 640x480), so in a split screen it ran off its
 +// player's half. While a co-op player has the watch up (the game is paused), the screen layout is the solo one and
-+// the level loop draws only that player, full screen.
++// the frame's three player loops (the level, its second pass, and the HUD and watch overlay) draw only that player.
++// Each loop takes the players in an order shuffled every frame, so changing only the first one drew the watch or the
++// other player's view at random.
 +int WatchPlayer() {
 +  if (g_players < 2) return -1;
 +  uint8_t* b = membase();
@@ -544,15 +622,44 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  return -1;
 +}
 +
-+// 0x8209EC58, the level's draw loop, after getPlayerCount() (r3): one view while the watch is up.
++// 0x8209EC58 (lvlRender, for both its loops) and 0x8218930C (the HUD and watch overlay), after getPlayerCount()
++// (r3): one view while the watch is up.
 +void ge_coop_render_count(PPCRegister& r3) {
 +  if (WatchPlayer() >= 0) r3.s64 = 1;
 +}
 +
-+// 0x8209EC90, before set_cur_player(get_nth_player_from_shuffled(i)) (r3): that view is the watch's player.
++// 0x8209EC90, 0x8209EE78 and 0x82189324, before set_cur_player(get_nth_player_from_shuffled(i)) (r3): that view is
++// the watch's player.
 +void ge_coop_render_player(PPCRegister& r3) {
 +  const int w = WatchPlayer();
 +  if (w >= 0) r3.s64 = w;
++}
++
++// 0x8209F57C, lvlSetControlsLockedFlag(r3): each player's watch tick sets it (on with the watch menu up, off
++// otherwise), so the last player ticked decided whether the game was paused. In co-op it is on while anyone's is up.
++void ge_coop_lock(PPCRegister& r3) {
++  if (g_players < 2 || r3.u32) return;
++  uint8_t* b = membase();
++  for (int i = 0; i < g_players; ++i) {
++    const uint32_t p = Player(b, i);
++    const int w = p ? int(LD32(b, p + kOffWatch)) : 0;
++    if (w == kWatchOpen || w == kWatchClosing) {
++      r3.u64 = 1;
++      return;
++    }
++  }
++}
++
++// The entries of the controller reads (buttons held, pressed, released, the sticks; r3 = controller). The watch and
++// its menus read solo's "controller 1" (0): in co-op, while the current player has the watch up, that is their own
++// controller, so each player pages, picks control styles and closes the watch with theirs.
++void ge_coop_joy(PPCRegister& r3) {
++  if (g_players < 2 || r3.u32 != 0) return;
++  uint8_t* b = membase();
++  const uint32_t cur = LD32(b, kCurPlayerNum);
++  if (cur >= uint32_t(g_players)) return;
++  const uint32_t p = Player(b, int(cur));
++  if (p && LD32(b, p + kOffWatch) != 0) r3.u64 = g_ports[cur];
 +}
 +
 +// 0x820CA110, entry of "player -> controller port": in a solo mode it gives every player the starting controller.
@@ -628,6 +735,69 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  bool anyone = false;
 +  for (int i = 0; i < g_players; ++i) anyone = anyone || Alive(b, Player(b, i));
 +  r3.s64 = anyone ? 2 : 1;
++  if (anyone) ST32(b, kBondKIA, 0);  // the mission doesn't count as failed while a partner can still finish it
++}
++
++// A message at the bottom of player `to`'s screen (hudmsgBottomShow, 0x820B4260, which copies it), from a hook where
++// the volatile registers are free.
++void TellPlayer(int to, const char* text) {
++  static uint32_t buffer = 0;
++  PPCContext* ctx = rex::runtime::ThreadState::Get()->context();
++  uint8_t* b = membase();
++  const uint32_t msg = MenuText(buffer, text, 0);
++  if (!ctx || msg == 0) return;
++  const int cur = int(LD32(b, kCurPlayerNum));
++  SetCurPlayer(b, to);
++  ctx->r3.u64 = msg;
++  sub_820B4260(*ctx, b);
++  SetCurPlayer(b, cur);
++}
++
++// 0x820BFD2C, a dead co-op player's screen has faded out and multiplayer's rule asks whether they pressed a button to
++// come back (r3). In co-op they stay down until a live partner stands next to their body for 2.5 seconds; then they
++// come back there (ge_coop_respawn). If everyone is down, the mission fails (ge_coop_dead).
++void ge_coop_revive(PPCRegister& r3) {
++  if (g_players < 2) return;
++  r3.u64 = 0;
++  uint8_t* b = membase();
++  const int me = int(LD32(b, kCurPlayerNum));
++  if (me < 0 || me >= g_players) return;
++  const uint32_t body = LD32(b, Player(b, me) + kOffProp);
++  if (!body) return;
++  char text[64];
++  if (!g_down_told[me]) {
++    g_down_told[me] = true;
++    std::snprintf(text, sizeof text, "PLAYER %d IS DOWN: GO TO THEM", me + 1);
++    for (int i = 0; i < g_players; ++i) {
++      if (i != me && Alive(b, Player(b, i))) TellPlayer(i, text);
++    }
++  }
++  const float x = LDF32(b, body + kOffPos), y = LDF32(b, body + kOffPos + 4), z = LDF32(b, body + kOffPos + 8);
++  int helper = -1;
++  for (int i = 0; i < g_players && helper < 0; ++i) {
++    const uint32_t p = Player(b, i);
++    if (i == me || !Alive(b, p)) continue;
++    const uint32_t prop = LD32(b, p + kOffProp);
++    const float dx = LDF32(b, prop + kOffPos) - x, dy = LDF32(b, prop + kOffPos + 4) - y,
++                dz = LDF32(b, prop + kOffPos + 8) - z;
++    if (dx * dx + dz * dz <= kReviveReach * kReviveReach && dy * dy <= kReviveReach * kReviveReach) helper = i;
++  }
++  if (helper < 0) {
++    g_revive[me] = 0;
++    return;
++  }
++  if (g_revive[me] == 0) {
++    std::snprintf(text, sizeof text, "REVIVING PLAYER %d...", me + 1);
++    TellPlayer(helper, text);
++  }
++  g_revive[me] += LD32(b, kClockTimer);
++  if (g_revive[me] < kReviveFrames) return;
++  g_revive[me] = 0;
++  g_down_told[me] = false;
++  std::snprintf(text, sizeof text, "PLAYER %d IS BACK UP", me + 1);
++  TellPlayer(helper, text);
++  REXKRNL_INFO("reEye co-op: player {} revived by player {}", me + 1, helper + 1);
++  r3.u64 = 1;
 +}
 +
 +// 0x820CDFA4 in the prop collision-size dispatcher, a player's prop (it replaces GoldenEye-Recomp's hook there,

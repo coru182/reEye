@@ -104,14 +104,15 @@ turn, within a second of their controller turning on.
 
 **Co-op missions (experimental):** with two or more controllers on (signed in as above) when a solo mission starts,
 the mission is played in split screen, one player per controller. On the main menu, SELECT MISSION says whether the
-missions start in co-op ("SELECT MISSION: 2 PLAYERS"); press Triangle there, or on the difficulty menu, to switch
-between co-op and one player. It's new and still being tested:
+missions start in co-op (it reads "CO-OP MISSION"); press Triangle there, or on the difficulty menu, to switch between
+co-op and one player. It's new and still being tested:
 
 - Guards go after whichever player is nearest.
-- A player who goes down comes back next to a partner with Cross or R2. The mission fails only when
-  everyone is down at the same time.
+- A player who goes down stays down until a partner stands next to them for 2.5 seconds. The mission fails only
+  when everyone is down at the same time.
 - Players pass through each other, and there is no intro flyby.
-- Start opens the watch (objectives, options) for the player who presses it, full screen, and pauses everyone.
+- Start opens the watch (objectives, options) for the player who presses it, full screen, and pauses everyone. That
+  player uses it with their own controller (their own control style, too), and only they can close it.
 
 ## Settings
 

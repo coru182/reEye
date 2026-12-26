@@ -77,12 +77,18 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
 
 - **More players** (0x820AE1C0, the stage start): one per controller that is on, the starting controller first, when
   a solo mission starts in co-op.
-- **Co-op or one player**: the main menu (`sub_820F7968`, entry 0) gets ": 2 PLAYERS" after SELECT MISSION
+- **Co-op or one player**: the main menu (`sub_820F7968`, entry 0) reads CO-OP MISSION in place of SELECT MISSION
   (0x820F7B0C) and a hint saying the choice (0x820F7C84); the difficulty menu gets a line before "DIFFICULTY:"
   (0x820F8098). The menus' text is UTF-16BE; the new text goes in system-heap buffers. Triangle on any controller
   changes the choice; `ge_coop` is the one it starts with.
-- **The watch full screen** (0x8209EC58 and 0x8209EC90 in the level's draw loop, and the screen layout): while a
-  player's `watch_animation_state` (+0x2E8) is set, the layout is the solo one and the loop draws that player only.
+- **The watch full screen**: while a player's `watch_animation_state` (+0x2E8) is set, the screen layout is the solo
+  one and the frame's three player loops draw that player only: `lvlRender`'s two (count 0x8209EC58, players
+  0x8209EC90 and 0x8209EE78) and the HUD and watch overlay's (0x8218930C, 0x82189324). Each takes the players in a
+  shuffled order.
+- **The watch is its player's** (`ge_coop_joy`, the entries of the controller reads 0x820A0148 to 0x820A05B8): while
+  the current player's watch is up, controller 0 (solo's "controller 1", which the watch menus read) is that player's.
+  Start (0x820B9E20) opens the watch only when nobody else has theirs up. `lvlSetControlsLockedFlag` (0x8209F57C)
+  stays on while anyone's watch menu is up (state 5 or 0xC); each player's watch tick set it.
 - **Solo rules** at the `cmpwi r3,1` after a `getPlayerCount()` that chooses solo or multiplayer: the solo setup
   with guards and objectives (`setupLoadFiles`, 0x820D250C), solo player data with no time or point limit
   (`lvlStageLoad`, 0x8209F764), no multiplayer game-over rules (`lvlManageMpGame`, 0x8209FA20), the mission's start
@@ -90,7 +96,7 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   (0x820BEDBC, 0x820BEE30, 0x820BEEA0, 0x820BEEE8, 0x820BF004: the multiplayer branches index the players' arrays
   with the shooter, -1 for a guard), no "kill count"/"died" messages (0x820A6704, 0x820A6964, 0x820A6A5C), the
   player's own crosshair and auto-aim options (0x820BDE30, 0x820B0838, 0x820B08F8; the solo player data turns
-  multiplayer's off) and the watch on Start (0x820B9E20). Everything that loops over the players sees the real count.
+  multiplayer's off). Everything that loops over the players sees the real count.
 - **The level loads as in solo** (`setupLoadFiles`): objects and monitors don't respawn once destroyed (0x820D0B88,
   0x820D1A84; multiplayer sets PROPSTATE_RESPAWN), the mission's own weapons (0x820D14B8), the solo "don't load"
   mask (0x820D2A78) and the mission's ammo crates (0x820D2EB8).
@@ -105,7 +111,9 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   controller.
 - **Guards** (around `chrlvActionTick` at 0x82130278 and 0x8211E94C): a guard's AI and attacks aim at "the current
   player", which is the nearest live player for each guard while it thinks.
-- **Down and back** (0x820BF668 in `mp_respawn_handler`, 0x820BFC3C): the multiplayer respawn, next to a live
-  partner, clearing `g_isBondKIA`; the solo death camera (then "mission failed") once nobody is standing.
+- **Down and back** (0x820BF668 in `mp_respawn_handler`, 0x820BFC3C, 0x820BFD2C): a dead player waits as in
+  multiplayer, but comes back only when a live partner has stood within 200 units of the body for 150 frames (in
+  place of multiplayer's button press), next to a partner. `g_isBondKIA` is cleared while a partner stands; the
+  solo death camera (then "mission failed") once nobody is. Messages go through `hudmsgBottomShow` (0x820B4260).
 - **Players pass through each other** (0x820CDFA4, which replaces GoldenEye-Recomp's online-only hook there); guards
   still collide with every player.

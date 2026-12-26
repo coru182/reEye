@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,78 @@
+@@ -310,3 +310,176 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -84,6 +84,104 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +address = 0x820BFC3C
 +name = "ge_coop_dead"
 +registers = ["r3"]
++# guards' hits, kill and death counts, crosshair and auto-aim as in solo
++[[midasm_hook]]
++address = 0x820BEDBC
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820BEE30
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820BEEA0
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820BEEE8
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820BF004
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820A6704
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820A6964
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820A6A5C
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820BDE30
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820B0838
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820B08F8
++name = "ge_coop_solo"
++registers = ["r3"]
++# auto-aim and crosshair on for a player with no profile
++[[midasm_hook]]
++address = 0x820C2D04
++name = "ge_coop_option_default"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820C2ECC
++name = "ge_coop_option_default"
++registers = ["r3"]
++# guards tick once per frame, in the first player's view
++[[midasm_hook]]
++address = 0x820CFBE8
++name = "ge_coop_tick_pre"
++registers = []
++[[midasm_hook]]
++address = 0x820CFBF0
++name = "ge_coop_tick_post"
++registers = []
++# the difficulty menu: co-op or one player (Triangle)
++[[midasm_hook]]
++address = 0x820F8098
++name = "ge_coop_menu_text"
++registers = ["r3"]
++# Start opens the watch, not the multiplayer pause menu
++[[midasm_hook]]
++address = 0x820B9E20
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x8213C158
++name = "ge_coop_mpmenu"
++registers = ["r26"]
++# the level loads as in solo: no respawning objects, the mission's weapons and objects
++[[midasm_hook]]
++address = 0x820D0B88
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820D1A84
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820D14B8
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820D2A78
++name = "ge_coop_solo"
++registers = ["r3"]
++[[midasm_hook]]
++address = 0x820D2EB8
++name = "ge_coop_solo"
++registers = ["r3"]
 +# players pass through each other (replaces ge_ce_mp_collision, which did this only online)
 +[[midasm_hook]]
 +address = 0x820CDFA4
@@ -94,7 +192,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,360 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -111,9 +209,11 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +//   0x8209F5D8 lvlStageLoad             0x8209F900 lvlManageMpGame        0x820C0300 bondviewLoadSetupIntroSection
 +//   0x820BF568 mp_respawn_handler       0x820BF968 HUD and death tick     0x820BEBD0 bondviewKillCurrentPlayer
 +//   0x8212FFE8 chrlvActionTick (a guard's AI and action, once a frame)    0x82103300 screen layout from the count
-+//   0x820CA110 player -> controller port
++//   0x820CA110 player -> controller port      0x820CFBB0 propsTick (once per player view, like the N64's)
++//   0x820BED38 record_damage_kills          0x820F8028 the difficulty menu (constructor_menu08_difficulty)
 +
 +#include <cstdint>
++#include <cstdio>
 +#include <cstring>
 +
 +#include "ge_init.h"  // PPCRegister/PPCContext + generated function decls
@@ -129,6 +229,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +REXCVAR_DEFINE_BOOL(ge_coop, true, "Co-op",
 +                    "Solo missions in split screen, one player per controller that is on when the mission starts");
 +REXCVAR_DEFINE_INT32(ge_coop_players, 4, "Co-op", "The most players in a co-op mission (2 to 4)");
++// ge_coop is the choice the difficulty menu starts with; Triangle on that menu changes it until the game closes.
 +
 +namespace {
 +using rex::X_RESULT;
@@ -145,6 +246,8 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +constexpr uint32_t kBondKIA = 0x82F60FD4u;      // g_isBondKIA: the debrief says "failed" when set
 +constexpr uint32_t kNetFlag = 0x830CAEA0u;      // byte: a network multiplayer session (GoldenEye-Recomp online)
 +constexpr uint32_t kStageTitle = 0x5A;          // LEVELID_TITLE
++constexpr uint32_t kClockTimer = 0x82F1E710u;   // g_ClockTimer: frames this tick (0 = paused)
++constexpr uint32_t kGlobalTimer = 0x82F1E718u;  // g_GlobalTimer: frames since the stage started
 +
 +// player struct
 +constexpr uint32_t kOffProp = 0x1ACu;      // ->prop
@@ -159,6 +262,11 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +uint32_t g_ports[4] = {0, 1, 2, 3};  // each player's controller port
 +bool g_in_guard = false;     // inside a guard's tick
 +int g_guard_saved = -1;      // the current player before it
++int g_menu_coop = -1;        // the difficulty menu's choice: 1 co-op, 0 one player, -1 not changed (ge_coop)
++uint32_t g_tick_frame = ~0u;  // the g_GlobalTimer of the frame whose first view ticks the guards
++int g_tick_player = -1;       // the player of that view
++bool g_tick_held = false;     // g_ClockTimer is zeroed for this guard tick
++uint32_t g_tick_clock = 0;    // and its value
 +
 +inline uint8_t* membase() { return rex::system::kernel_state()->memory()->virtual_membase(); }
 +inline uint32_t LD32(uint8_t* b, uint32_t ga) {
@@ -193,6 +301,33 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  return is && is->GetState(port, nullptr) == X_ERROR_SUCCESS;
 +}
 +
++bool CoopChosen() { return g_menu_coop >= 0 ? g_menu_coop != 0 : REXCVAR_GET(ge_coop); }
++
++// Controllers that are on, the most a co-op mission takes.
++int PortsOn() {
++  int most = REXCVAR_GET(ge_coop_players);
++  most = most < 2 ? 2 : most > 4 ? 4 : most;
++  int n = 0;
++  for (uint32_t port = 0; port < 4; ++port) n += PortOn(port) ? 1 : 0;
++  return n < most ? n : most;
++}
++
++// Any controller's Triangle (Y), pressed since the last call.
++bool TrianglePressed() {
++  static uint16_t was[4] = {};
++  auto* ks = rex::system::kernel_state();
++  auto* is = ks && ks->emulator() ? static_cast<rex::input::InputSystem*>(ks->emulator()->input_system()) : nullptr;
++  if (!is) return false;
++  bool pressed = false;
++  for (uint32_t port = 0; port < 4; ++port) {
++    rex::input::X_INPUT_STATE st{};
++    const uint16_t now = is->GetState(port, &st) == X_ERROR_SUCCESS ? uint16_t(st.gamepad.buttons) : 0;
++    if ((now & rex::input::X_INPUT_GAMEPAD_Y) && !(was[port] & rex::input::X_INPUT_GAMEPAD_Y)) pressed = true;
++    was[port] = now;
++  }
++  return pressed;
++}
++
 +}  // namespace
 +
 +bool ge_coop_active() { return g_players >= 2; }
@@ -206,7 +341,10 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  g_players = 0;
 +  g_in_guard = false;
 +  g_guard_saved = -1;
-+  if (!REXCVAR_GET(ge_coop) || stage == kStageTitle || LD32(b, kGameMode) == 2 || b[kNetFlag] != 0 ||
++  g_tick_frame = ~0u;
++  g_tick_player = -1;
++  g_tick_held = false;
++  if (!CoopChosen() || stage == kStageTitle || LD32(b, kGameMode) == 2 || b[kNetFlag] != 0 ||
 +      r31.s32 > 1) {
 +    if (was) REXKRNL_INFO("reEye co-op: off for stage {:#x}", stage);
 +    return;
@@ -233,13 +371,93 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +//   0x820C0638 bondviewLoadSetupIntroSection: the mission's start pad, not a random multiplayer spawn
 +//   0x820BF628 mp_respawn_handler: the same (ge_coop_respawn then moves the player to a partner)
 +//   0x820BFA64 HUD tick: the "objective completed" messages
++//   0x820BEDBC 0x820BEE30 0x820BEEA0 0x820BEEE8 0x820BF004 record_damage_kills: a guard's hit hurts as in solo
++//              (multiplayer's branches count a kill for "player -1", the guard, out of the players' arrays)
++//   0x820A6704 0x820A6964 0x820A6A5C the kill, death and suicide counts: no "kill count" or "died" messages
++//   0x820BDE30 the crosshair: the player's own "sight on-screen" option, not multiplayer's (off in solo data)
++//   0x820B0838 0x820B08F8 auto-aim: the player's own option, not multiplayer's (off in solo data)
++//   0x820B9E20 bondviewProcessInput: Start opens the watch (objectives, options), for whoever presses it
++//   0x820D0B88 0x820D1A84 setupLoadFiles: objects and monitors don't come back after they're destroyed (multiplayer's
++//              PROPSTATE_RESPAWN: shot alarms came back, so "neutralize all alarms" could not be completed)
++//   0x820D14B8 the mission's own weapons, not the multiplayer weapon set
++//   0x820D2A78 the solo "don't load" mask, not "don't load with 2/3/4 players or in multiplayer"
++//   0x820D2EB8 ammo crates with the mission's quantities
 +void ge_coop_solo(PPCRegister& r3) {
 +  if (g_players >= 2) r3.s64 = 1;
++}
++
++// 0x8213C158, the multiplayer pause menu's tick (r26 = player count; 1 skips it): no multiplayer menu in co-op,
++// Start opens the watch instead.
++void ge_coop_mpmenu(PPCRegister& r26) {
++  if (g_players >= 2) r26.s64 = 1;
 +}
 +
 +// 0x821033F0, the screen layout: r31 is the player count it splits the screen for (solo modes give 1).
 +void ge_coop_screen(PPCRegister& r31) {
 +  if (g_players >= 2) r31.s64 = g_players;
++}
++
++// 0x820C2D04 and 0x820C2ECC, the auto-aim and "sight on-screen" options of a player with no profile (a controller
++// nobody signed in on): those are off, so in co-op turn them on, as solo's defaults are.
++void ge_coop_option_default(PPCRegister& r3) {
++  if (g_players >= 2) r3.s64 = 1;
++}
++
++// 0x820CFBE8 and 0x820CFBF0, around chrTick(r3 = prop) in propsTick. The level draws once per player, and each
++// draw runs propsTick, which ticks every guard's AI, moves and animation by g_ClockTimer: with two players the
++// guards ran twice per frame. Multiplayer never had guards, and its objects already tick in the first view only
++// (propobj's get_player_position_in_shuffled() == 0). In co-op the guards tick in the first view of each frame; the
++// other views still run chrTick, with no time passing, to place them on their screens.
++void ge_coop_tick_pre() {
++  g_tick_held = false;
++  if (g_players < 2) return;
++  uint8_t* b = membase();
++  const uint32_t frame = LD32(b, kGlobalTimer);
++  const int cur = int(LD32(b, kCurPlayerNum));
++  if (frame != g_tick_frame) {
++    g_tick_frame = frame;
++    g_tick_player = cur;
++  }
++  if (cur == g_tick_player) return;
++  g_tick_clock = LD32(b, kClockTimer);
++  ST32(b, kClockTimer, 0);
++  g_tick_held = true;
++}
++
++void ge_coop_tick_post() {
++  if (!g_tick_held) return;
++  g_tick_held = false;
++  ST32(membase(), kClockTimer, g_tick_clock);
++}
++
++// 0x820F8098, the difficulty menu, after langGet("DIFFICULTY:\n") (r3): a line above it for co-op or one player,
++// which Triangle changes. The game starts a co-op mission when it is on and two or more controllers are on.
++void ge_coop_menu_text(PPCRegister& r3) {
++  static uint32_t text = 0;  // guest buffer
++  auto* mem = rex::system::kernel_state()->memory();
++  if (!text) text = mem->SystemHeapAlloc(256);
++  if (!text || !r3.u32) return;
++  if (TrianglePressed()) {
++    g_menu_coop = CoopChosen() ? 0 : 1;
++    REXKRNL_INFO("reEye co-op: menu choice {}", g_menu_coop ? "co-op" : "one player");
++  }
++  char line[96];
++  const int n = PortsOn();
++  if (!CoopChosen()) {
++    std::snprintf(line, sizeof line, "Co-op: OFF. Press Triangle to turn it on.\n");
++  } else if (n >= 2) {
++    std::snprintf(line, sizeof line, "Co-op: ON, %d players. Triangle turns it off.\n", n);
++  } else {
++    std::snprintf(line, sizeof line, "Co-op: ON, turn on a 2nd controller.\n");
++  }
++  const char* orig = mem->TranslateVirtual<const char*>(r3.u32);
++  char* out = mem->TranslateVirtual<char*>(text);
++  const size_t len = std::strlen(line);
++  std::memcpy(out, line, len);
++  size_t i = 0;
++  while (orig[i] && len + i < 255) out[len + i] = orig[i], ++i;
++  out[len + i] = 0;
++  r3.u64 = text;
 +}
 +
 +// 0x820CA110, entry of "player -> controller port": in a solo mode it gives every player the starting controller.

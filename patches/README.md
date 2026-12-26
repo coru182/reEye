@@ -76,12 +76,27 @@ The XBLA game logic is the N64 code converted to C++, so the
 for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x820C9AF0) is 2 or more.
 
 - **More players** (0x820AE1C0, the stage start): one per controller that is on, the starting controller first, when
-  a solo mission starts and `ge_coop` is on.
+  a solo mission starts in co-op.
+- **Co-op or one player** (0x820F8098, the difficulty menu, after it gets "DIFFICULTY:"): the text becomes a co-op
+  line (in a system-heap buffer) plus the original; Triangle on any controller changes the choice. `ge_coop` is the
+  choice it starts with.
 - **Solo rules** at the `cmpwi r3,1` after a `getPlayerCount()` that chooses solo or multiplayer: the solo setup
   with guards and objectives (`setupLoadFiles`, 0x820D250C), solo player data with no time or point limit
   (`lvlStageLoad`, 0x8209F764), no multiplayer game-over rules (`lvlManageMpGame`, 0x8209FA20), the mission's start
-  pad (0x820C0638, 0x820BF628) and the objective messages (0x820BFA64). Everything that loops over the players sees
-  the real count.
+  pad (0x820C0638, 0x820BF628), the objective messages (0x820BFA64), a guard's hit in `record_damage_kills`
+  (0x820BEDBC, 0x820BEE30, 0x820BEEA0, 0x820BEEE8, 0x820BF004: the multiplayer branches index the players' arrays
+  with the shooter, -1 for a guard), no "kill count"/"died" messages (0x820A6704, 0x820A6964, 0x820A6A5C), the
+  player's own crosshair and auto-aim options (0x820BDE30, 0x820B0838, 0x820B08F8; the solo player data turns
+  multiplayer's off) and the watch on Start (0x820B9E20). Everything that loops over the players sees the real count.
+- **The level loads as in solo** (`setupLoadFiles`): objects and monitors don't respawn once destroyed (0x820D0B88,
+  0x820D1A84; multiplayer sets PROPSTATE_RESPAWN), the mission's own weapons (0x820D14B8), the solo "don't load"
+  mask (0x820D2A78) and the mission's ammo crates (0x820D2EB8).
+- **Options with no profile** (0x820C2D04, 0x820C2ECC): auto-aim and the crosshair are on in co-op for a controller
+  nobody signed in on.
+- **No multiplayer pause menu** (0x8213C158, its tick, with the count in r26).
+- **Guards tick once a frame** (around `chrTick` in `propsTick`, 0x820CFBE8 and 0x820CFBF0): the level draws once
+  per player and each draw runs `propsTick`, which ticks the guards by `g_ClockTimer`. In views after the frame's
+  first, `g_ClockTimer` is 0 during their tick, so they are placed for that screen but don't move or think again.
 - **The split screen** (0x821033F0): the screen layout takes the co-op count; solo modes give it 1.
 - **Controllers** (0x820CA110, player to controller port): in a solo mode the game gives every player the starting
   controller.

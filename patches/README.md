@@ -226,6 +226,11 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   a player's gun tick marked the bomb as used on (`openstate` 0x40), and in co-op another player was often current,
   so the bomb blew up. For the items that mark what they're used on (0x26 door decoder, 0x27 bomb defuser, 0x32
   explosive floppy, 0x37 data thief, 0x49 DAT tape), co-op answers yes when any live player holds it.
+- **Distance to a pad** (0x82133044 and 0x821330A8, after `chrGetDistanceFromBondToPad` 0x82126600 in the script
+  commands 0x52/0x53): in co-op the distance is the nearest live player's, so "nearer than" holds when any player is
+  and "farther than" only when all are. A background script (a chr without a prop, from the stage's 0x1000+ AI lists)
+  then keeps that player as the current one until its turn ends (`ge_coop_guard_post`), so its next checks read the
+  same player (Statue's Valentin script: walk away or hold a gun).
 - **Frigate's sea** (`ge_remaster_water`; 0x8209ECFC, where the level render skips the classic sky 0x8214AFC8 unless
   0x82F0DF11, the classic-graphics flag, is set): with the remastered graphics on Frigate (stage 0x1A) whose
   environment (0x828587F0) has water (+0x34), the classic sky function runs with its cloud layers skipped

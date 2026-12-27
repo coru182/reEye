@@ -119,7 +119,7 @@ tested:
 - Keys are shared: a key either player carries opens its doors for both, and an objective item either player
   picks up (Runway's plane key, for example) counts for both.
 - Frigate's freed hostages escape as soon as they reach their spot, even if a player is looking, and either player
-  can defuse its bombs.
+  can defuse its bombs (or use any other gadget on something, like Facility's door decoder).
 - Co-op missions keep the solo mission's sky, fog and draw distance.
 - Runway's tank takes one driver; the other player stays on foot.
 - Players pass through each other, and there is no intro flyby.

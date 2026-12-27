@@ -61,6 +61,8 @@ the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), and on reKing's PS5 p
   setting brings back the game's default.
 - **DualSense, up to four.** The 360 controller's layout on the DualSense, with vibration, and split screen with
   up to four controllers.
+- **Melee on R3.** Click the right stick to hit whoever is in front of you with the gun in your hand, without
+  switching to fists.
 - **Co-op missions (experimental).** The solo missions in split screen for 2 to 4 players, guards and objectives
   included: turn on a second controller before a mission starts.
 - **Shaders kept.** Shaders compile the first time a scene needs them and are kept on the console, so the next time
@@ -138,6 +140,7 @@ Help & Options > Co-op settings rewrites this file when you change a setting the
 | `ge_coop_revive_frames` | `150` | How long a partner holds Cross to revive, in frames (60 a second). Co-op settings offers 60, 150 and 300. |
 | `ge_coop_players` | `4` | The most players in a co-op mission (2 to 4). |
 | `ge_keep_bodies` | `true` | Dead guards stay on the floor until the mission ends (solo and co-op). `false`: they fade out as in the original. Also in Co-op settings. |
+| `ge_melee` | `true` | Clicking the right stick (R3) hits whoever is in front of you with the gun in your hand (the punch's damage, no shot), solo and co-op. `false`: R3 does nothing, as in the original. |
 | `ge_late_flip` | `true` | A frame that takes longer than 1/60 s is shown as soon as it is ready. `false`: it waits for the next 1/60 s as in the original, so busy scenes drop from 60 to 30 fps. |
 | `async_shader_compilation` | `false` | `true` compiles shaders in the background: no pauses, but frames that need a shader still compiling are skipped. |
 

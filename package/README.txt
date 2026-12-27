@@ -22,7 +22,7 @@ Controls
 --------
 Cross, Circle, Square, Triangle    A, B, X, Y
 L1 / R1, L2 / R2                   the bumpers and triggers
-L3 / R3                            the stick clicks
+L3 / R3                            the stick clicks; R3 hits with the gun in your hand (melee)
 Options / touchpad click           Start / Back
 The controller of the user who started the app is player 1. Vibration works.
 Split screen (up to 4 players): sign a PS5 user in on each extra controller (press its PS button and pick a user;
@@ -46,6 +46,7 @@ Co-op settings (Help & Options) rewrites the file when you change something ther
   ge_friendly_fire = true       co-op players' shots hurt each other (default); false = they don't
   ge_hat_pickup = true          in co-op, Cross next to a hat shot off a guard puts it on (default); false = off
   ge_coop_players = 4           the most players in a co-op mission (2 to 4)
+  ge_melee = true               R3 hits with the gun in your hand (default); false = R3 does nothing
   ge_coop_vertical = false      two-player co-op split side by side (true) or top and bottom (false, default)
   ge_coop_revive_frames = 150   how long a revive takes, in frames (60 a second)
   ge_keep_bodies = true         dead guards stay on the floor until the mission ends; false = they fade out

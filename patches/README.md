@@ -200,5 +200,9 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   0x82F1F8B0). Each co-op player keeps their own copy, swapped in when they become the current player (also by the
   hooks' own player switch). The engine sound handles (`g_TankSfxState`, 0x82F1F8E4) stay shared. One driver: the
   "get in" branch (0x820BA7E4) jumps to the button's off-tank use (0x820BA8E8) while a partner drives.
+- **Objective items** (0x820C1630, `bondinvHasPropInInv`, return_on_true): its callers are the "collect" and
+  "deposit" objectives (`get_status_of_objective` 0x820CC0D0) and the scripts' "if Bond collected the object"
+  (0x82133160, Runway's plane and its key). In co-op it answers whether any player's inventory holds the prop, and
+  logs who carries it.
 - **Players pass through each other** (0x820CDFA4, which replaces GoldenEye-Recomp's online-only hook there); guards
   still collide with every player.

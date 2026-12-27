@@ -6,7 +6,12 @@
   co-op a player off the tank undid the one standing on it (only both players on it could get in), and two players
   in it drove the same tank two ways, which showed as two tanks. Each player now has their own: one drives while
   the other is on foot. While a partner drives, the other can't get in and is told who drives. Getting
-  in and out is logged.
+  in and out is logged. Streets' tank works the same way.
+- **Objective items count for the whole team.** "Find the plane's ignition key" on Runway (and every "collect an
+  object" or "deliver an object" objective) only looked at the current player's inventory. With the key on player
+  2, objective A was completed for player 2 and incomplete for player 1, the plane didn't count it for both, and the
+  mission ended with A failed. Now what any player carries counts for everyone, in the objectives and in the
+  mission scripts. The log says who carries each objective item.
 
 ## 0.2.15
 

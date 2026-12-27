@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,462 @@
+@@ -310,3 +310,468 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -475,10 +475,16 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +name = "ge_coop_tank_taken"
 +registers = []
 +jump_address_on_true = 0x820BA8E8
++# objective items: what any co-op player carries counts for everyone (collect/deposit objectives, "Bond collected")
++[[midasm_hook]]
++address = 0x820C1630
++name = "ge_coop_has_prop"
++registers = ["r3"]
++return_on_true = true
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,1328 @@
+@@ -0,0 +1,1365 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -582,6 +588,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +uint32_t g_revive[4] = {};    // a dead player's revive progress, in frames
 +bool g_down_told[4] = {};     // their partners were told they are down
 +bool g_tank_told[4] = {};     // each player in the tank, as last logged
++std::map<uint32_t, int> g_carrier_told;  // mission items: who carried each, as last logged (-1 nobody)
 +int g_revive_step[4] = {};    // what the nearest partner was last told: 0 nothing, 1 "hold X", 2 "reviving"
 +int g_reviver[4] = {-1, -1, -1, -1};  // who is reviving them now
 +// A chr whose script found a player in a room ("if Bond is in the room with pad"): its script follows that player
@@ -732,6 +739,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  g_tick_held = false;
 +  for (int i = 0; i < 4; ++i) g_revive[i] = 0, g_down_told[i] = false, g_revive_step[i] = 0, g_reviver[i] = -1;
 +  for (auto& f : g_focus) f = Focus{};
++  g_carrier_told.clear();
 +  std::memset(g_tank_state, 0, sizeof(g_tank_state));
 +  g_tank_live = 0;
 +  for (bool& t : g_tank_told) t = false;
@@ -1735,6 +1743,41 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  LogInventory();
 +  HatPickup();
 +  LogTank();
++}
++
++// player i carries prop (their inventory ring at player + 0x1288: type +0 (2 = prop), prop +4, next +0xC)
++bool Carries(uint8_t* b, int i, uint32_t prop) {
++  const uint32_t p = Player(b, i);
++  const uint32_t first = p ? LD32(b, p + 0x1288u) : 0;
++  uint32_t item = first;
++  for (int n = 0; item && n < 200; ++n) {
++    if (LD32(b, item) == 2 && LD32(b, item + 4) == prop) return true;
++    item = LD32(b, item + 0xC);
++    if (item == first) break;
++  }
++  return false;
++}
++
++// 0x820C1630 bondinvHasPropInInv(prop r3): "Bond carries this object". Its callers are the objectives "collect an
++// object" (incomplete until carried) and "deposit an object" (incomplete while carried), and the scripts' "if Bond
++// collected the object" (Runway's plane checks its ignition key). It looked at the current player only, so in
++// co-op an objective item one player picked up was missing for the other: the objective flipped between completed
++// and incomplete per player, and the mission ended with it failed. Now the team carries what any player carries.
++bool ge_coop_has_prop(PPCRegister& r3) {
++  if (g_players < 2) return false;
++  uint8_t* b = membase();
++  const uint32_t prop = r3.u32;
++  int carrier = -1;
++  for (int i = 0; i < g_players && carrier < 0; ++i)
++    if (Carries(b, i, prop)) carrier = i;
++  auto it = g_carrier_told.find(prop);
++  if ((it == g_carrier_told.end() || it->second != carrier) && g_carrier_told.size() < 64) {
++    if (carrier >= 0) REXKRNL_INFO("reEye co-op: player {} carries mission item {:#x}, it counts for everyone", carrier + 1, prop);
++    else if (it != g_carrier_told.end()) REXKRNL_INFO("reEye co-op: nobody carries mission item {:#x} now", prop);
++    g_carrier_told[prop] = carrier;
++  }
++  r3.u64 = carrier >= 0 ? 1 : 0;
++  return true;
 +}
 +
 +// 0x820C9B40 set_cur_player(r3): in co-op the player's own tank globals come in with them (TankSwap).

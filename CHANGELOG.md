@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.20
+
+- **Frigate's hostages leave in co-op.** A freed hostage runs to a spot and escapes there only if Bond can't see it;
+  otherwise it runs to another spot. In co-op "Bond" is the nearest player, and with two players on the deck one of
+  them nearly always saw the spot, so the hostages kept running and never left. In co-op a freed hostage now
+  escapes once it reaches its spot (logged).
+
 ## 0.2.19
 
 - **R3 hits with the gun in your hand.** Clicking the right stick swings what you hold at whoever is right in front

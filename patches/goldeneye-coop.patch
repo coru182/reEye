@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,508 @@
+@@ -310,3 +310,513 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -521,10 +521,15 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +address = 0x820CDDEC
 +name = "ge_melee_hit"
 +registers = []
++# Frigate's freed hostages escape at their spot in co-op (the "could I walk to Bond" check before their fade)
++[[midasm_hook]]
++address = 0x82132A6C
++name = "ge_coop_could_see"
++registers = ["r3", "r31", "r22"]
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,1582 @@
+@@ -0,0 +1,1609 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -1300,6 +1305,33 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +                 LD32(b, kCurPlayerNum) + 1);
 +  }
 +  r11.u64 = anyone ? 0 : 1;
++}
++
++// 0x82132A6C, the scripts' "if I could walk straight to Bond" (cmd 0x3C, chrCanSeeBond's answer r3, the command at
++// r31, the chr r22). Frigate's freed hostages run to a spot and escape there only if Bond can't see them: "seen"
++// sends them to another spot, and "not seen" prints that a hostage escaped and fades them out (text_print_top, then
++// goto_next to a label followed by guard_remove_fade). In co-op Bond is the nearest player, and with two players
++// around the deck one of them nearly always sees the spot, so the hostages ran from spot to spot and never left. In
++// co-op that check, and only that one (the command followed by that pattern), now says "not seen": a hostage that
++// reaches its spot escapes.
++void ge_coop_could_see(PPCRegister& r3, PPCRegister& r31, PPCRegister& r22) {
++  if (g_players < 2 || r3.u32 == 0) return;
++  uint8_t* b = membase();
++  const uint32_t at = r31.u32;
++  if (b[at + 2] != 0xC3 || b[at + 5] != 0x00) return;  // text_print_top(text), goto_next(label)
++  const uint8_t label = b[at + 6];
++  for (uint32_t i = at + 7; i < at + 64; ++i) {
++    if (b[i] == 0x02 && b[i + 1] == label) {  // label(label)
++      if (b[i + 2] != 0x22) return;            // guard_remove_fade
++      r3.u64 = 0;
++      static uint32_t told = 0;
++      if (told != r22.u32) {
++        told = r22.u32;
++        REXKRNL_INFO("reEye co-op: chr {:#x} escapes at its spot even if a player sees it", r22.u32);
++      }
++      return;
++    }
++  }
 +}
 +
 +// 0x8213541C, the scripts' "if Bond is below this height" (f0 = the current player's y, compared with f31): in

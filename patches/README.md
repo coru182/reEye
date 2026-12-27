@@ -205,6 +205,10 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   logs who carries it.
 - **Copied key** (0x820A4238, `get_keyanalyzer_flag`, return_on_true; player + 0x1118 `copiedgoldeneye`): its one
   caller is the "copy an item" objective; in co-op it answers for every player.
+- **Frigate's hostages** (0x82132A6C, after `chrCanSeeBond` in the script command 0x3C "could I walk to Bond"): a
+  freed hostage escapes at its spot only when not seen, and in co-op the nearest player nearly always saw it. When
+  the command is followed by `text_print_top`, `goto_next(label)` and that label's `guard_remove_fade` (only
+  Frigate's escape has that shape), co-op answers "not seen".
 - **Melee on R3** (`ge_melee`, solo and co-op, from 0x820BDDD8's per-player tick): a click of the right stick
   (which the game doesn't use) on the player's controller queues the fist's strike (PUNCH1/PUNCH2_STRIKE, 0x1E/0x20;
   the knife's slash for a knife) on the right hand (player + 0x928, 0x3A8 per hand) through its

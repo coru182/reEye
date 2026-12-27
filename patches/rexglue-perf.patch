@@ -1,0 +1,338 @@
+diff --git a/include/rex/graphics/reeye_perf.h b/include/rex/graphics/reeye_perf.h
+new file mode 100644
+index 0000000..2c3ba5a
+--- /dev/null
++++ b/include/rex/graphics/reeye_perf.h
+@@ -0,0 +1,77 @@
++#pragma once
++// reEye: where a frame's time goes. The GPU command thread adds to these counters and the game's side
++// (GoldenEye-Recomp's src/ge_perf.cpp) reads them once a second for the log's "reEye perf" line, which tells a frame
++// rate held back by the game's own code from one held back by the command thread or by the GPU. Only on the PS5;
++// elsewhere everything here does nothing.
++
++#include <atomic>
++#include <chrono>
++#include <cstdint>
++
++#include <rex/platform.h>
++
++#if REX_PLATFORM_PS5
++extern "C" uint64_t sceKernelReadTsc(void);
++extern "C" uint64_t sceKernelGetTscFrequency(void);
++#endif
++
++namespace rex::graphics::reeye_perf {
++
++#if REX_PLATFORM_PS5
++inline constexpr bool kEnabled = true;
++#else
++inline constexpr bool kEnabled = false;
++#endif
++
++struct Counters {
++  // the GPU command thread's waits, in ns
++  std::atomic<uint64_t> idle_ns{0};      // for the game to send commands
++  std::atomic<uint64_t> throttle_ns{0};  // the pause after each ring drain (ge_gpu_throttle_us), as it really took
++  std::atomic<uint64_t> reg_wait_ns{0};  // WAIT_REG_MEM: mostly the swap waiting for the vblank
++  std::atomic<uint64_t> fence_ns{0};     // for the GPU to finish earlier work
++  // its costly work, in ns (query_ns includes the fence_ns spent in it)
++  std::atomic<uint64_t> query_ns{0};     // occlusion queries, each a full wait for the GPU
++  std::atomic<uint64_t> pipeline_ns{0};  // building pipelines
++  // the GPU's own time, from timestamps around each submission
++  std::atomic<uint64_t> gpu_ns{0};
++  std::atomic<uint32_t> gpu_samples{0};  // submissions measured (0 = no GPU time)
++  std::atomic<uint32_t> drains{0};
++  std::atomic<uint32_t> draws{0};
++  std::atomic<uint32_t> copies{0};
++  std::atomic<uint32_t> submissions{0};
++  std::atomic<uint32_t> queries{0};
++  std::atomic<uint32_t> pipelines{0};
++};
++inline Counters g_counters;
++
++// The time in ns. On the PS5 it comes from the CPU's counter: a clock read there is a system call of ~20 us
++// (measured by PS5_Vulkan's round R34), too much for something read hundreds of times a frame.
++inline uint64_t Now() {
++#if REX_PLATFORM_PS5
++  static const uint64_t hz = sceKernelGetTscFrequency();
++  if (hz > 1) return uint64_t(static_cast<unsigned __int128>(sceKernelReadTsc()) * 1000000000u / hz);
++#endif
++  return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                      std::chrono::steady_clock::now().time_since_epoch())
++                      .count());
++}
++
++template <typename T>
++inline void Add(std::atomic<T>& counter, T amount) {
++  if constexpr (kEnabled) counter.fetch_add(amount, std::memory_order_relaxed);
++}
++
++// Adds the time until the end of the scope to a counter.
++class Timer {
++ public:
++  explicit Timer(std::atomic<uint64_t>& counter) : counter_(counter), start_(kEnabled ? Now() : 0) {}
++  ~Timer() { Add(counter_, kEnabled ? Now() - start_ : uint64_t(0)); }
++  Timer(const Timer&) = delete;
++  Timer& operator=(const Timer&) = delete;
++
++ private:
++  std::atomic<uint64_t>& counter_;
++  const uint64_t start_;
++};
++
++}  // namespace rex::graphics::reeye_perf
+diff --git a/include/rex/graphics/vulkan/command_processor.h b/include/rex/graphics/vulkan/command_processor.h
+index 4b76791..43807ee 100644
+--- a/include/rex/graphics/vulkan/command_processor.h
++++ b/include/rex/graphics/vulkan/command_processor.h
+@@ -733,6 +733,15 @@ class VulkanCommandProcessor : public CommandProcessor {
+   uint64_t scratch_buffer_last_usage_submission_ = 0;
+   bool scratch_buffer_used_ = false;
+ 
++  // reEye: the GPU's time for the log's perf line (reeye_perf.h): two timestamps around each submission, read when
++  // its fence has been signaled.
++  void ReeyeInitializeTimestamps();
++  void ReeyeReadTimestamps(uint64_t first_submission, uint64_t last_submission);
++  static constexpr uint32_t kReeyeTimestampSlots = 128;
++  VkQueryPool reeye_timestamp_pool_ = VK_NULL_HANDLE;
++  double reeye_timestamp_period_ns_ = 0.0;
++  uint64_t reeye_timestamp_submissions_[kReeyeTimestampSlots] = {};  // the submission each slot was written for
++
+   static constexpr uint32_t kMaxOcclusionQueries = 8192;
+   VkQueryPool occlusion_query_pool_ = VK_NULL_HANDLE;
+   VkBuffer occlusion_query_readback_buffer_ = VK_NULL_HANDLE;
+diff --git a/include/rex/ui/vulkan/functions/device_1_0.inc b/include/rex/ui/vulkan/functions/device_1_0.inc
+index aa55a4a..c8bb914 100644
+--- a/include/rex/ui/vulkan/functions/device_1_0.inc
++++ b/include/rex/ui/vulkan/functions/device_1_0.inc
+@@ -32,6 +32,7 @@ XE_UI_VULKAN_FUNCTION(vkCmdSetStencilCompareMask)
+ XE_UI_VULKAN_FUNCTION(vkCmdSetStencilReference)
+ XE_UI_VULKAN_FUNCTION(vkCmdSetStencilWriteMask)
+ XE_UI_VULKAN_FUNCTION(vkCmdSetViewport)
++XE_UI_VULKAN_FUNCTION(vkCmdWriteTimestamp)
+ XE_UI_VULKAN_FUNCTION(vkCreateBuffer)
+ XE_UI_VULKAN_FUNCTION(vkCreateBufferView)
+ XE_UI_VULKAN_FUNCTION(vkCreateCommandPool)
+@@ -72,6 +73,7 @@ XE_UI_VULKAN_FUNCTION(vkGetBufferMemoryRequirements)
+ XE_UI_VULKAN_FUNCTION(vkGetDeviceQueue)
+ XE_UI_VULKAN_FUNCTION(vkGetFenceStatus)
+ XE_UI_VULKAN_FUNCTION(vkGetImageMemoryRequirements)
++XE_UI_VULKAN_FUNCTION(vkGetQueryPoolResults)
+ XE_UI_VULKAN_FUNCTION(vkInvalidateMappedMemoryRanges)
+ XE_UI_VULKAN_FUNCTION(vkMapMemory)
+ XE_UI_VULKAN_FUNCTION(vkResetCommandPool)
+diff --git a/src/graphics/command_processor.cpp b/src/graphics/command_processor.cpp
+index 7bf6cda..5c1b5c6 100644
+--- a/src/graphics/command_processor.cpp
++++ b/src/graphics/command_processor.cpp
+@@ -24,6 +24,7 @@
+ #include <rex/graphics/command_processor.h>
+ #include <rex/graphics/flags.h>
+ #include <rex/graphics/graphics_system.h>
++#include <rex/graphics/reeye_perf.h>
+ #include <rex/graphics/pipeline/texture/info.h>
+ #include <rex/graphics/sampler_info.h>
+ #include <rex/graphics/xenos.h>
+@@ -305,6 +306,7 @@ void CommandProcessor::WorkerThreadMain() {
+       // We've run out of commands to execute.
+       // We spin here waiting for new ones, as the overhead of waiting on our
+       // event is too high.
++      reeye_perf::Timer reeye_idle(reeye_perf::g_counters.idle_ns);
+       PrepareForWait();
+       uint32_t loop_count = 0;
+       do {
+@@ -341,7 +343,9 @@ void CommandProcessor::WorkerThreadMain() {
+     // can't outrun the render thread (keeps the self-feeding GPU command chain
+     // alive -> no freeze). Tunable live via ge_gpu_throttle_us.
+     int32_t ge_throttle_us = REXCVAR_GET(ge_gpu_throttle_us);
++    reeye_perf::Add(reeye_perf::g_counters.drains, 1u);
+     if (ge_throttle_us > 0) {
++      reeye_perf::Timer reeye_throttle(reeye_perf::g_counters.throttle_ns);
+       rex::thread::Sleep(std::chrono::microseconds(ge_throttle_us));
+     }
+ 
+@@ -1148,6 +1152,7 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
+   uint32_t ref = reader->ReadAndSwap<uint32_t>();
+   uint32_t mask = reader->ReadAndSwap<uint32_t>();
+   uint32_t wait = reader->ReadAndSwap<uint32_t>();
++  reeye_perf::Timer reeye_reg_wait(reeye_perf::g_counters.reg_wait_ns);
+ 
+   bool is_memory = (wait_info & 0x10) != 0;
+ 
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index a40436e..cf05d46 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -32,6 +32,7 @@
+ #include <rex/graphics/flags.h>
+ #include <rex/graphics/pipeline/shader/shader.h>
+ #include <rex/graphics/pipeline/shader/spirv_translator.h>
++#include <rex/graphics/reeye_perf.h>
+ #include <rex/graphics/registers.h>
+ #include <rex/graphics/vulkan/command_processor.h>
+ #include <rex/graphics/vulkan/pipeline_cache.h>
+@@ -1902,6 +1903,7 @@ bool VulkanCommandProcessor::SetupContext() {
+   }
+ 
+   occlusion_query_resources_available_ = InitializeOcclusionQueryResources();
++  ReeyeInitializeTimestamps();
+ 
+   // Just not to expose uninitialized memory.
+   std::memset(&system_constants_, 0, sizeof(system_constants_));
+@@ -1918,6 +1920,8 @@ void VulkanCommandProcessor::ShutdownContext() {
+   const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
+   const VkDevice device = vulkan_device->device();
+ 
++  ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyQueryPool, device, reeye_timestamp_pool_);
++
+   DestroyScratchBuffer();
+ 
+   for (auto& readback_pair : readback_buffers_) {
+@@ -3606,6 +3610,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+ #if XE_GPU_FINE_GRAINED_DRAW_SCOPES
+   SCOPE_profile_cpu_f("gpu");
+ #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
++  reeye_perf::Add(reeye_perf::g_counters.draws, 1u);
+ 
+   const RegisterFile& regs = *register_file_;
+   (void)index_buffer_info;
+@@ -4398,6 +4403,7 @@ bool VulkanCommandProcessor::IssueCopy() {
+ #if XE_GPU_FINE_GRAINED_DRAW_SCOPES
+   SCOPE_profile_cpu_f("gpu");
+ #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
++  reeye_perf::Add(reeye_perf::g_counters.copies, 1u);
+ 
+   if (!BeginSubmission(true)) {
+     return false;
+@@ -4743,6 +4749,49 @@ void VulkanCommandProcessor::EvictOldReadbackBuffers(
+   }
+ }
+ 
++void VulkanCommandProcessor::ReeyeInitializeTimestamps() {
++  if constexpr (!reeye_perf::kEnabled) return;
++  const ui::vulkan::VulkanDevice* vulkan_device = GetVulkanDevice();
++  const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
++  VkPhysicalDeviceProperties properties;
++  vulkan_device->vulkan_instance()->functions().vkGetPhysicalDeviceProperties(
++      vulkan_device->physical_device(), &properties);
++  if (!properties.limits.timestampComputeAndGraphics || !(properties.limits.timestampPeriod > 0.0f)) {
++    return;
++  }
++  reeye_timestamp_period_ns_ = properties.limits.timestampPeriod;
++  VkQueryPoolCreateInfo pool_info = {};
++  pool_info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
++  pool_info.queryType = VK_QUERY_TYPE_TIMESTAMP;
++  pool_info.queryCount = kReeyeTimestampSlots * 2;
++  if (dfn.vkCreateQueryPool(vulkan_device->device(), &pool_info, nullptr, &reeye_timestamp_pool_) !=
++      VK_SUCCESS) {
++    reeye_timestamp_pool_ = VK_NULL_HANDLE;
++    REXGPU_WARN("reEye: no timestamp query pool, the perf lines won't have the GPU's time");
++  }
++}
++
++void VulkanCommandProcessor::ReeyeReadTimestamps(uint64_t first_submission,
++                                                 uint64_t last_submission) {
++  if (reeye_timestamp_pool_ == VK_NULL_HANDLE) return;
++  const ui::vulkan::VulkanDevice* vulkan_device = GetVulkanDevice();
++  const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
++  for (uint64_t submission = first_submission; submission <= last_submission; ++submission) {
++    const uint32_t slot = uint32_t(submission % kReeyeTimestampSlots);
++    if (reeye_timestamp_submissions_[slot] != submission) continue;
++    uint64_t times[2] = {};
++    if (dfn.vkGetQueryPoolResults(vulkan_device->device(), reeye_timestamp_pool_, slot * 2, 2,
++                                  sizeof(times), times, sizeof(times[0]),
++                                  VK_QUERY_RESULT_64_BIT) != VK_SUCCESS ||
++        times[1] < times[0]) {
++      continue;
++    }
++    reeye_perf::Add(reeye_perf::g_counters.gpu_ns,
++                    uint64_t(double(times[1] - times[0]) * reeye_timestamp_period_ns_));
++    reeye_perf::Add(reeye_perf::g_counters.gpu_samples, 1u);
++  }
++}
++
+ bool VulkanCommandProcessor::InitializeOcclusionQueryResources() {
+   active_occlusion_query_ = {};
+   occlusion_query_cursor_ = 0;
+@@ -4880,6 +4929,8 @@ bool VulkanCommandProcessor::EndGuestOcclusionQuery(uint32_t sample_count_addres
+     return false;
+   }
+ 
++  reeye_perf::Timer reeye_query(reeye_perf::g_counters.query_ns);
++  reeye_perf::Add(reeye_perf::g_counters.queries, 1u);
+   uint32_t host_index = active_occlusion_query_.host_index;
+   active_occlusion_query_ = {};
+ 
+@@ -5003,6 +5054,7 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(uint64_t await_su
+     // defined by vkQueueSubmit additionally include in the first
+     // synchronization scope all commands that occur earlier in submission
+     // order."
++    reeye_perf::Timer reeye_fence(reeye_perf::g_counters.fence_ns);
+     VkResult wait_result =
+         dfn.vkWaitForFences(device, uint32_t(await_submission - submission_completed_),
+                             submissions_in_flight_fences_.data(), VK_TRUE, UINT64_MAX);
+@@ -5048,6 +5100,7 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(uint64_t await_su
+   submissions_in_flight_fences_.erase(submissions_in_flight_fences_.cbegin(),
+                                       submissions_in_flight_fences_awaited_end);
+   submission_completed_ += fences_awaited;
++  ReeyeReadTimestamps(submission_completed_ - fences_awaited + 1, submission_completed_);
+ 
+   // Reclaim semaphores.
+   while (!submissions_in_flight_semaphores_.empty()) {
+@@ -5418,7 +5471,20 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+       REXGPU_ERROR("Failed to begin a Vulkan command buffer");
+       return false;
+     }
++    // reEye: both at the bottom of the pipe, so the first is when the GPU is done with everything before this
++    // submission and the difference is this submission's own time.
++    const uint32_t reeye_slot = uint32_t(GetCurrentSubmission() % kReeyeTimestampSlots);
++    if (reeye_timestamp_pool_ != VK_NULL_HANDLE) {
++      dfn.vkCmdResetQueryPool(command_buffer.buffer, reeye_timestamp_pool_, reeye_slot * 2, 2);
++      dfn.vkCmdWriteTimestamp(command_buffer.buffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
++                              reeye_timestamp_pool_, reeye_slot * 2);
++      reeye_timestamp_submissions_[reeye_slot] = GetCurrentSubmission();
++    }
+     deferred_command_buffer_.Execute(command_buffer.buffer);
++    if (reeye_timestamp_pool_ != VK_NULL_HANDLE) {
++      dfn.vkCmdWriteTimestamp(command_buffer.buffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
++                              reeye_timestamp_pool_, reeye_slot * 2 + 1);
++    }
+     if (dfn.vkEndCommandBuffer(command_buffer.buffer) != VK_SUCCESS) {
+       REXGPU_ERROR("Failed to end a Vulkan command buffer");
+       return false;
+@@ -5462,6 +5528,7 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+       }
+       return false;
+     }
++    reeye_perf::Add(reeye_perf::g_counters.submissions, 1u);
+     uint64_t submission_current = GetCurrentSubmission();
+     current_submission_wait_stage_masks_.clear();
+     for (VkSemaphore semaphore : current_submission_wait_semaphores_) {
+diff --git a/src/graphics/vulkan/pipeline_cache.cpp b/src/graphics/vulkan/pipeline_cache.cpp
+index 91ac08f..c27c79f 100644
+--- a/src/graphics/vulkan/pipeline_cache.cpp
++++ b/src/graphics/vulkan/pipeline_cache.cpp
+@@ -37,6 +37,7 @@
+ #include <rex/graphics/pipeline/shader/spirv_builder.h>
+ #include <rex/graphics/pipeline/shader/spirv_translator.h>
+ #include <rex/graphics/register_file.h>
++#include <rex/graphics/reeye_perf.h>
+ #include <rex/graphics/registers.h>
+ #include <rex/graphics/util/draw.h>
+ #include <rex/graphics/vulkan/command_processor.h>
+@@ -3480,8 +3481,13 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+   const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
+   const VkDevice device = vulkan_device->device();
+   VkPipeline pipeline;
+-  VkResult create_result = dfn.vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1,
+-                                                         &pipeline_create_info, nullptr, &pipeline);
++  VkResult create_result;
++  {
++    reeye_perf::Timer reeye_pipeline(reeye_perf::g_counters.pipeline_ns);
++    reeye_perf::Add(reeye_perf::g_counters.pipelines, 1u);
++    create_result = dfn.vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipeline_create_info,
++                                                  nullptr, &pipeline);
++  }
+   if (create_result != VK_SUCCESS) {
+     uint64_t ps_hash = creation_arguments.pixel_shader
+                            ? creation_arguments.pixel_shader->shader().ucode_data_hash()

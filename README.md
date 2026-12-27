@@ -131,6 +131,7 @@ Settings go in `/data/reeye/ge.toml` (create it over FTP), one `name = value` pe
 | `ge_friendly_fire` | `true` | Co-op players' shots and explosions hurt each other. Square on the main or difficulty menu (in co-op) changes it. |
 | `ge_coop_players` | `4` | The most players in a co-op mission (2 to 4). |
 | `ge_keep_bodies` | `true` | Dead guards stay on the floor until the mission ends (solo and co-op). `false`: they fade out as in the original. |
+| `ge_late_flip` | `true` | A frame that takes longer than 1/60 s is shown as soon as it is ready. `false`: it waits for the next 1/60 s as in the original, so busy scenes drop from 60 to 30 fps. |
 | `async_shader_compilation` | `false` | `true` compiles shaders in the background: no pauses, but frames that need a shader still compiling are skipped. |
 
 For example, for 1440p:

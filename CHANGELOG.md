@@ -12,7 +12,7 @@
   - Light bar: the player's health, green to red.
   - Controller speaker: your reloads, empty clicks, pickups and watch, from the game's own sounds.
   - Gyro aiming: off at first; while aiming, or always.
-  - A controller whose player is a test bot stays still: no knocks and no trigger effects.
+  - A test bot's controller gets none of the knocks and trigger effects, unless `ge_bots_vibration` is on.
 
 ## 0.2.28
 
@@ -26,6 +26,8 @@
 - **Test bots and the campaign.** Going from one mission to the next, the bots didn't tell the menus which mission they
   were on, so the end of Bunker 2 was saved as Surface 2's. This may be what crashed the game after Bunker 2; that
   crash wasn't reproduced, so the next log should tell.
+- **No vibration while the bots play.** A controller a bot plays with stays still; it vibrates again when you use it or
+  turn the bots off. `ge_bots_vibration = true` in `ge.toml` brings it back.
 
 ## 0.2.27
 

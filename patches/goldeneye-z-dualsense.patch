@@ -18,7 +18,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -758,6 +758,11 @@
+@@ -763,6 +763,11 @@
  address = 0x820BDDD8
  name = "ge_coop_player_tick"
  registers = []
@@ -277,7 +277,7 @@ diff -ruN a/src/ge_dualsense.cpp b/src/ge_dualsense.cpp
 +
 +// ge_coop.cpp: the controller of player i, 4 when they have none
 +uint32_t ge_player_port(int i);
-+bool ge_bots_drives(uint32_t player);  // ge_bots.cpp
++bool ge_bots_still(uint32_t port);  // ge_bots.cpp: a bot has that controller, and it must stay still
 +
 +namespace {
 +using reeye::ds::Kick;
@@ -586,7 +586,7 @@ diff -ruN a/src/ge_dualsense.cpp b/src/ge_dualsense.cpp
 +                       LD32(b, kControlsLocked) == 0 && LD32(b, p + kOffNoControl) == 0;
 +  const bool tank = playing && LD32(b, kInTank) == 1;
 +  // nobody holds a bot's controller, and it may be on a table: it stays still
-+  const bool held = !ge_bots_drives(uint32_t(me));
++  const bool held = !ge_bots_still(port);
 +  auto knock = [&](const Kick& k) { if (held) reeye::ds::Knock(port, k); };
 +  Look look;
 +

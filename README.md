@@ -119,7 +119,7 @@ feel no vibration at all, set it to Classic.
 - **Gyro aiming.** Off at first. *While aiming* turns the view as you turn the controller with L2 held; *always* does
   it all the time.
 
-A controller played by a test bot (`ge_bots`) gets no knocks and no trigger effects.
+A controller played by a test bot gets no knocks and no trigger effects, unless `ge_bots_vibration` is on.
 
 **Split screen (up to 4 players):** each extra player needs a PS5 user signed in on their controller (a guest is
 fine): press the PS button on the controller and pick a user. The app gives controllers 2 to 4 to those users in
@@ -151,7 +151,8 @@ tested:
 sticks in (L3 + R3) for a second: the first time players 1 and 2 become bots, the second time only player 2 (a partner
 for one person), the third time they're off. Player 2's bot needs a co-op mission; with `ge_bots = 1` or `2` in
 `ge.toml` the menus offer co-op even with one controller, as the bots bring their own. After a mission the bots go on
-with the next one. While you use a controller, its bot waits, and takes over again 4 seconds after you let go. They
+with the next one. While you use a controller, its bot waits, and takes over again 4 seconds after you let go. A
+controller a bot plays with doesn't vibrate, so it can lie on a table (`ge_bots_vibration = true` brings it back). They
 don't run out of ammo and hardly ever go down (`ge_bots_immortal`). `log.txt` tells what they do in its `reEye bots:`
 lines; `FORCED` (something they couldn't do by playing, so it was done for them), `GAVE UP` and `FAILED` are the ones
 to look at.
@@ -187,6 +188,7 @@ not comments).
 | `ge_bots_stage` | `-1` | With `ge_bots`, the mission the bots start by themselves when the game opens: `1` (Dam) to `20` (Egypt). `-1`: none. |
 | `ge_bots_difficulty` | `-1` | The difficulty of the missions the bots start: `0` Agent, `1` Secret Agent, `2` 00 Agent, `-1` the one selected. |
 | `ge_bots_campaign` | `true` | When a mission ends, the bots start the next one. `false`: they stop at the menu. |
+| `ge_bots_vibration` | `false` | A controller vibrates while a bot plays with it. |
 | `ge_bots_immortal` | `true` | The bots don't run out of ammo and hardly ever go down, and the people they must protect are hard to kill. |
 | `ge_late_flip` | `true` | A frame that takes longer than 1/60 s is shown as soon as it is ready. `false`: it waits for the next 1/60 s as in the original, so busy scenes drop from 60 to 30 fps. |
 | `vulkan_reuse_texture_sets` | `true` | Consecutive draws with the same textures share them, which is less work per draw. Try `false` if textures look wrong. |

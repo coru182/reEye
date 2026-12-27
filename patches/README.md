@@ -315,6 +315,8 @@ mission). It applies after `goldeneye-coop.patch` and touches it in one place: a
 - `ge_bots_stage` and the campaign start missions through the main loop's next stage (0x82423DFC). They also
   set what the menus have selected (stage 0x8272B370, entry 0x8272B374, difficulty 0x8272B378): the end of a mission
   reads that again to save its time and to fill the report page.
+- **No vibration** (0x824083A4, where the game's `XInputSetState` calls the system): the motor speeds are zeroed for a
+  controller a bot plays with, unless `ge_bots_vibration` is on. `ge_bots_still(port)` tells which those are.
 
 ## goldeneye-z-dualsense.patch
 
@@ -337,8 +339,7 @@ feel, show and play; `ps5/dualsense_ps5.cpp` does it (elsewhere a stand-in, whic
   number into a cue, `sfx.xsb` the cue into a wave, and `sfx.xwb` has it as 16-bit PCM.
 - **Gyro aiming** adds the controller's turn to the view angles (player + 0x254 / 0x264, degrees); `ge_gyro` 1 only
   while the player aims (+0x22C).
-- **A test bot's controller** (`ge_bots_drives`) gets no knocks and no trigger effects: nobody holds it. The game's own
-  rumble isn't touched here.
+- **A test bot's controller** (`ge_bots_still`) gets no knocks, no trigger effects and no gyro: nobody holds it.
 - **The settings page**: Help & Options has 7 entries now, DUALSENSE after CO-OP SETTINGS. Its list starts one row
   higher (0x8272C35C, 122 instead of 150), or the last one would sit on the bottom edge of the screen (330 high).
 

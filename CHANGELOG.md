@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.13
+
+- **Facility's door decoder, for real.** The names of a mission's keys and gadgets also tell the game which item an
+  object in the inventory is. In co-op they were set up for the last player, not the first, and 0.2.12 copied
+  player 1's empty list over player 2's, so the decoder Dr. Doak gives player 1 was "-" and couldn't be used.
+  Every player now gets the full list.
+- **A revive progress bar.** While a partner holds Cross, both the reviver and the downed player see a bar filling
+  up, in place of the percentage.
+
 ## 0.2.12
 
 - **Facility in co-op: keys open doors for both players.** A door asked only the player at it whether they carried

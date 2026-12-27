@@ -462,7 +462,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,1191 @@
+@@ -0,0 +1,1218 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -1335,6 +1335,17 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  if (g_players >= 2) r10.u64 = 0;
 +}
 +
++// The revive's progress as a bar of kBarCells: filled "I", empty "-" (letters the HUD fonts have).
++constexpr int kBarCells = 20;
++int ReviveCells(uint32_t frames) {
++  return frames >= kReviveFrames ? kBarCells : int(frames * kBarCells / kReviveFrames);
++}
++void ReviveBar(char* out, uint32_t frames) {
++  const int cells = ReviveCells(frames);
++  for (int i = 0; i < kBarCells; ++i) out[i] = i < cells ? 'I' : '-';
++  out[kBarCells] = 0;
++}
++
 +// 0x820BFD2C, a dead co-op player's screen has faded out and multiplayer's rule asks whether they pressed a button to
 +// come back (r3). In co-op they stay down until a live partner stands next to their body and holds Cross (X) for 2.5
 +// seconds; then they come back there (ge_coop_respawn). Letting go starts it over. If everyone is down, the mission
@@ -1379,13 +1390,20 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +    }
 +    return;
 +  }
-+  if (g_revive_step[me] != 2) {
-+    g_revive_step[me] = 2;
-+    std::snprintf(text, sizeof text, "REVIVING PLAYER %d...", me + 1);
-+    TellPlayer(helper, text);
-+  }
 +  g_revive[me] += LD32(b, kClockTimer);
-+  if (g_revive[me] < kReviveFrames) return;
++  if (g_revive[me] < kReviveFrames) {
++    static int was_cells[4] = {-1, -1, -1, -1};
++    const int cells = ReviveCells(g_revive[me]);
++    if (g_revive_step[me] != 2 || cells != was_cells[me]) {
++      g_revive_step[me] = 2;
++      was_cells[me] = cells;
++      char bar[kBarCells + 1];
++      ReviveBar(bar, g_revive[me]);
++      std::snprintf(text, sizeof text, "REVIVING PLAYER %d\n%s", me + 1, bar);
++      TellPlayer(helper, text);
++    }
++    return;
++  }
 +  g_revive[me] = 0;
 +  g_down_told[me] = false;
 +  g_revive_step[me] = 0;
@@ -1407,8 +1425,9 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  char text[96];
 +  const int helper = g_reviver[me];
 +  if (helper >= 0 && helper < g_players) {
-+    const uint32_t done = g_revive[me] >= kReviveFrames ? 100 : g_revive[me] * 100 / kReviveFrames;
-+    std::snprintf(text, sizeof text, "PLAYER %d IS REVIVING YOU %u%%\n", helper + 1, unsigned(done));
++    char bar[kBarCells + 1];
++    ReviveBar(bar, g_revive[me]);
++    std::snprintf(text, sizeof text, "PLAYER %d IS REVIVING YOU\n%s\n", helper + 1, bar);
 +  } else {
 +    std::snprintf(text, sizeof text, "YOU ARE DOWN\nWAIT FOR A PARTNER TO REVIVE YOU\n");
 +  }
@@ -1553,20 +1572,28 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +}
 +
 +// The names of a mission's keys and gadgets ("Key Card", "Door Decoder"...) are text overrides the level's setup
-+// adds to the current player's list (player + 0x129C, bondinvAddTextOverride 0x820C1DE8): player 1's. The other
-+// co-op players' lists were empty, so what they picked up or were given showed as "-" (item 0's name) in the
-+// watch. They share player 1's list (only the setup adds to it, and only reads follow it).
++// adds to the current player's list (player + 0x129C, bondinvAddTextOverride 0x820C1DE8). They also say which item
++// an object in the inventory is: with none, Facility's door decoder was item 0, "-" in the watch, and couldn't be
++// used on the lab door. In co-op the setup runs while the LAST player is the current one, so only they had the list
++// (0.2.12 copied player 1's empty list over it). Every player shares the longest list now (only the setup adds to
++// it, and the game only reads it after that).
 +constexpr uint32_t kOffTextOverrides = 0x129Cu;
 +void ShareItemNames() {
 +  uint8_t* b = membase();
-+  const uint32_t first = Player(b, 0);
-+  if (!first) return;
-+  const uint32_t list = LD32(b, first + kOffTextOverrides);
-+  for (int i = 1; i < g_players; ++i) {
++  uint32_t best = 0, best_len = 0;
++  int owner = -1;
++  for (int i = 0; i < g_players; ++i) {
 +    const uint32_t p = Player(b, i);
-+    if (p && LD32(b, p + kOffTextOverrides) != list) {
-+      ST32(b, p + kOffTextOverrides, list);
-+      REXKRNL_INFO("reEye co-op: player {} shares player 1's item names", i + 1);
++    uint32_t len = 0;
++    for (uint32_t o = p ? LD32(b, p + kOffTextOverrides) : 0; o && len < 1000; o = LD32(b, o + 0x20)) ++len;
++    if (len > best_len) best_len = len, best = LD32(b, p + kOffTextOverrides), owner = i;
++  }
++  if (!best) return;
++  for (int i = 0; i < g_players; ++i) {
++    const uint32_t p = Player(b, i);
++    if (p && LD32(b, p + kOffTextOverrides) != best) {
++      ST32(b, p + kOffTextOverrides, best);
++      REXKRNL_INFO("reEye co-op: player {} shares player {}'s {} item names", i + 1, owner + 1, best_len);
 +    }
 +  }
 +}

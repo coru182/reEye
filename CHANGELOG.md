@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.16
+
+- **Runway's tank in co-op.** The game keeps "the player's tank" once, for the one Bond of a solo mission, so in
+  co-op a player off the tank undid the one standing on it (only both players on it could get in), and two players
+  in it drove the same tank two ways, which showed as two tanks. Each player now has their own: one drives while
+  the other is on foot. While a partner drives, the other can't get in and is told who drives. Getting
+  in and out is logged.
+
 ## 0.2.15
 
 - **Busy scenes no longer fall from 60 straight to 30 fps.** When a frame took a little longer than 1/60 s, the game held it until

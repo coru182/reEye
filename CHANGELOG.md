@@ -13,6 +13,8 @@
   thread's start could miss its own wake-up call.
 - **Surface 2 in co-op, found by the bots.** The helicopter's objective failed as soon as a player took a remote mine
   out: the script took the mine in that player's hand for one thrown on the ground.
+- **Bunker 1's Boris in co-op, found by the bots.** Guards and allies only noticed the nearest player's aim, so with
+  the partner a bit closer Boris ignored the one aiming at him and stood still. Now any player's aim counts.
 
 ## 0.2.26
 

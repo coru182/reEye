@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,571 @@
+@@ -310,3 +310,576 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -564,6 +564,11 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +address = 0x8213318C
 +name = "ge_coop_thrown_item"
 +registers = ["r3", "r31"]
++# co-op: "Bond aims at me" = any live player does (Bunker 1's Boris)
++[[midasm_hook]]
++address = 0x82132C28
++name = "ge_coop_targeted"
++registers = ["r3", "r22"]
 +# co-op: "Bond nearer to / farther from pad" = the nearest live player (background scripts then follow that player)
 +[[midasm_hook]]
 +address = 0x82133044
@@ -587,7 +592,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,1816 @@
+@@ -0,0 +1,1840 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -1495,6 +1500,30 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +
 +void ge_coop_pad_near(PPCRegister& f1, PPCRegister& r22, PPCRegister& r31) { PadDistance(f1, r22, r31); }
 +void ge_coop_pad_far(PPCRegister& f1, PPCRegister& r22, PPCRegister& r31) { PadDistance(f1, r22, r31); }
++
++// 0x82132C28, the scripts' "if Bond aims at me" (r3 = the current player's answer from 0x821268A0, r22 = the chr). A
++// chr's script runs with the nearest player current, so with the partner a bit nearer, a guard at gunpoint didn't
++// react: Bunker 1's Boris stood still for ever. In co-op any live player aiming at the chr counts.
++void ge_coop_targeted(PPCRegister& r3, PPCRegister& r22) {
++  if (g_players < 2 || r3.u32 != 0) return;
++  PPCContext* ctx = rex::runtime::ThreadState::Get()->context();
++  if (!ctx) return;
++  uint8_t* b = membase();
++  const uint32_t chr = r22.u32;
++  const int cur = int(LD32(b, kCurPlayerNum));
++  const PPCContext saved = *ctx;
++  bool aimed = false;
++  for (int i = 0; i < g_players && !aimed; ++i) {
++    if (i == cur || !Alive(b, Player(b, i))) continue;
++    SetCurPlayer(b, i);
++    ctx->r3.u64 = chr;
++    sub_821268A0(*ctx, b);
++    aimed = ctx->r3.u32 != 0;
++  }
++  *ctx = saved;
++  SetCurPlayer(b, cur);
++  if (aimed) r3.u64 = 1;
++}
 +
 +// 0x8213541C, the scripts' "if Bond is below this height" (f0 = the current player's y, compared with f31): in
 +// co-op, the lowest live player (Dam's ending waits for the jumper to fall below the dam's foot).

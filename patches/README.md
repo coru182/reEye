@@ -237,6 +237,9 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   lies still"): the search goes through every prop and its children, and in co-op the players' bodies hold their items
   as children. Surface 2's script failed the helicopter's objective when a player only took a remote mine out. Items
   in players' hands are left out (Dam, Frigate and Silo use the command too).
+- **Aimed at** (0x82132C28, after 0x821268A0, the script command 0x45 "if Bond aims at me"): it reads the current
+  player's view, which for a chr's script is the nearest player's. With the partner a bit nearer, Bunker 1's Boris
+  ignored the player who aimed at him. Any live player counts now.
 - **Distance to a pad** (0x82133044 and 0x821330A8, after `chrGetDistanceFromBondToPad` 0x82126600 in the script
   commands 0x52/0x53): in co-op the distance is the nearest live player's, so "nearer than" holds when any player is
   and "farther than" only when all are. A background script (a chr without a prop, from the stage's 0x1000+ AI lists)

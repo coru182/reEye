@@ -555,7 +555,7 @@ diff -ruN a/src/ge_botplans.h b/src/ge_botplans.h
 +        {0, 0, S::kDestroy, 2},
 +        {0, 0, S::kDestroy, 3},
 +        {1, 4, S::kGadget, 5, 0x28, 0, 350, 120},
-+        {2, 2, S::kTalk, 0x19, 0, 0x100},
++        {2, 2, S::kTalk, 0x19, 0, 0x100, 120},
 +        {3, 3, S::kGadget, 6, 0x37, 0x400},
 +        {3, 1, S::kGet, 4},
 +        {4, 1, S::kItem, -1, 0x2e},
@@ -786,7 +786,7 @@ diff -ruN a/src/ge_botplans.h b/src/ge_botplans.h
 diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 --- a/src/ge_bots.cpp
 +++ b/src/ge_bots.cpp
-@@ -0,0 +1,1591 @@
+@@ -0,0 +1,1610 @@
 +// reEye: test bots. Two bots play the campaign on their own, as players 1 and 2, so bugs can be watched for instead of
 +// played for. They walk (ge_botnav.h), open doors, shoot, pick up and use what each mission needs (ge_botplans.h) and
 +// go on with the next mission. Off until ge_bots says so, or both sticks are clicked for a second.
@@ -1298,6 +1298,18 @@ diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 +  }
 +}
 +
++// true when a player carries this object
++bool Carries(const uint8_t* b, uint32_t p, uint32_t prop) {
++  const uint32_t first = p && prop ? LD32(b, p + kInventory) : 0;
++  uint32_t it = first;
++  for (int n = 0; it && n < 200; ++n) {
++    if (LD32(b, it) == 2 && LD32(b, it + 4) == prop) return true;
++    it = LD32(b, it + 0xC);
++    if (it == first) break;
++  }
++  return false;
++}
++
 +// Picks what bot n does next: a step of the first unfinished group that the other bot is not on, the nearest first.
 +void ChooseStep(uint8_t* b, int n) {
 +  Bot& bot = g_bots[n];
@@ -1316,8 +1328,13 @@ diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 +    if (group < 0) group = steps[k].group;
 +    if (steps[k].group != group) break;
 +    if (g_m.owner[k] >= 0 && g_m.owner[k] != n) continue;
-+    if (steps[k].kind == Step::kItem && steps[k].what < 0 && k > 0 && g_m.owner[k - 1] == 1 - n)
-+      continue;  // the one who has the thing
++    if (steps[k].kind == Step::kItem && steps[k].what < 0) {  // for the one who has the thing got before it
++      size_t got = k;
++      while (got > 0 && steps[got].kind != Step::kGet) --got;
++      if (const uint32_t thing = Tagged(steps[got].what);
++          thing && Carries(b, Player(b, 1 - n), LD32(b, thing + kObjProp)))
++        continue;
++    }
 +    if (steps[k].kind == Step::kSpot && k > 0 && steps[k - 1].kind == Step::kSpot && g_m.owner[k - 1] != n) continue;
 +    Vec at = pos;
 +    uint32_t obj = 0;
@@ -2033,7 +2050,9 @@ diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 +      }
 +      if (s.kind == Step::kTalk) {
 +        if (s.item < 0) Equip(b, bot, p, 1);  // empty hands (1 is the fist)
-+        if (WalkTo(b, n, at, 170, way)) AimAt(b, p, at, way), way->use = bot.act_frames++ % 60 < 3;
++        // nearer and nearer while nothing comes of it (a table may be in the way of their eyes)
++        const float reach = (s.reach ? float(s.reach) : 170.f) - std::min(bot.act_frames / 15.f, 60.f);
++        if (WalkTo(b, n, at, reach, way)) AimAt(b, p, at, way), way->use = bot.act_frames++ % 60 < 3;
 +        return;
 +      }
 +      if (seen && Dist2D(at, pos) < 1500) {

@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,358 @@
+@@ -310,3 +310,363 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -351,6 +351,11 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +address = 0x821181DC
 +name = "ge_coop_sky_player"
 +registers = ["r11"]
++# a script's "Bond is in the room with pad" counts any live player, and follows that player (Dam's bungee jump)
++[[midasm_hook]]
++address = 0x82127668
++name = "ge_coop_room"
++registers = ["r10", "r11", "r30"]
 +# a dead co-op player comes back only when a partner revives them
 +[[midasm_hook]]
 +address = 0x820BFC24
@@ -374,7 +379,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,629 @@
+@@ -0,0 +1,698 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -457,6 +462,15 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +uint32_t g_tick_clock = 0;    // and its value
 +uint32_t g_revive[4] = {};    // a dead player's revive progress, in frames
 +bool g_down_told[4] = {};     // their partners were told they are down
++// A chr whose script found a player in a room ("if Bond is in the room with pad"): its script follows that player
++// for a while (a scripted sequence such as Dam's bungee jump checks "Bond" over several ticks).
++struct Focus {
++  uint32_t chr = 0;
++  int player = -1;
++  uint32_t until = 0;  // g_GlobalTimer
++};
++Focus g_focus[8];
++constexpr uint32_t kFocusFrames = 60 * 30;  // 30 s of game time
 +
 +inline uint8_t* membase() { return rex::system::kernel_state()->memory()->virtual_membase(); }
 +inline uint32_t LD32(uint8_t* b, uint32_t ga) {
@@ -535,6 +549,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  g_tick_player = -1;
 +  g_tick_held = false;
 +  for (int i = 0; i < 4; ++i) g_revive[i] = 0, g_down_told[i] = false;
++  for (auto& f : g_focus) f = Focus{};
 +  if (!CoopChosen() || stage == kStageTitle || LD32(b, kGameMode) == 2 || b[kNetFlag] != 0 ||
 +      r31.s32 > 1) {
 +    if (was) REXKRNL_INFO("reEye co-op: off for stage {:#x}", stage);
@@ -835,6 +850,60 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  return true;  // return r3
 +}
 +
++// The player a chr's script is following, or -1.
++int FocusOf(uint8_t* b, uint32_t chr) {
++  const uint32_t now = LD32(b, kGlobalTimer);
++  for (auto& f : g_focus) {
++    if (f.chr != chr || f.player < 0) continue;
++    if (now > f.until || !Alive(b, Player(b, f.player))) {
++      f = Focus{};
++      return -1;
++    }
++    return f.player;
++  }
++  return -1;
++}
++
++void SetFocus(uint8_t* b, uint32_t chr, int player) {
++  const uint32_t until = LD32(b, kGlobalTimer) + kFocusFrames;
++  Focus* slot = nullptr;
++  for (auto& f : g_focus) {
++    if (f.chr == chr) {
++      slot = &f;
++      break;
++    }
++    if (!slot && f.player < 0) slot = &f;
++  }
++  if (!slot) slot = &g_focus[0];
++  if (slot->chr != chr || slot->player != player)
++    REXKRNL_INFO("reEye co-op: a script follows player {} (chr {:#x})", player + 1, chr);
++  *slot = Focus{chr, player, until};
++}
++
++// 0x82127668 in check_if_actor_is_at_preset (the script's "if Bond is in the room with pad", r30 = chr), at the
++// compare of the pad's room (r11) with the current player's (r10): in co-op, any live player in that room counts.
++// That player becomes the current one for the rest of this tick, and the chr's script follows them for 30 s
++// (ge_coop_guard_pre), so what comes next (Dam's bungee jump: lock controls, push off, "Bond below this height", the
++// ending camera) is about the player who got there.
++void ge_coop_room(PPCRegister& r10, PPCRegister& r11, PPCRegister& r30) {
++  if (g_players < 2) return;
++  uint8_t* b = membase();
++  const uint32_t room = r11.u32 & 0xFF;
++  int who = -1;
++  for (int i = 0; i < g_players && who < 0; ++i) {
++    const uint32_t p = Player(b, i);
++    if (!Alive(b, p)) continue;
++    const uint32_t prop = LD32(b, p + kOffProp);
++    const uint32_t stan = LD32(b, prop + kOffStan);
++    if (stan && b[stan + 3] == room) who = i;
++  }
++  if (who < 0) return;
++  r10.u64 = room;
++  // only inside a guard's tick, where ge_coop_guard_post puts the current player back
++  if (g_in_guard && int(LD32(b, kCurPlayerNum)) != who) SetCurPlayer(b, who);
++  if (r30.u32) SetFocus(b, r30.u32, who);
++}
++
 +// 0x82130278 and 0x8211E94C, before chrlvActionTick(r3 = chr): a guard's AI and actions aim at "the current player"
 +// (chrCanSeeBond, chrGetDistanceToBond, the attacks...). Make that the nearest live player for this guard.
 +void ge_coop_guard_pre(PPCRegister& r3) {
@@ -842,6 +911,11 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  uint8_t* b = membase();
 +  g_in_guard = true;
 +  g_guard_saved = int(LD32(b, kCurPlayerNum));
++  const int focus = r3.u32 ? FocusOf(b, r3.u32) : -1;
++  if (focus >= 0) {
++    if (focus != g_guard_saved) SetCurPlayer(b, focus);
++    return;
++  }
 +  const uint32_t chrprop = r3.u32 ? LD32(b, r3.u32 + kOffChrProp) : 0;
 +  if (!chrprop) return;
 +  const float x = LDF32(b, chrprop + kOffPos), y = LDF32(b, chrprop + kOffPos + 4), z = LDF32(b, chrprop + kOffPos + 8);

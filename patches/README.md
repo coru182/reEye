@@ -217,6 +217,14 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   the hand's firing status isn't set for a gun, so it doesn't fire; instead, in that player's render pass
   (`chraiCheckUseHeldItems`, 0x820CDDEC) `chraiFistAttackHandler(0, ITEM_FIST)` (0x820CD9E8) hits the chr in
   reach.
+- **The R3 hit's motion** (0x820AD0F4, after `gunSample1PTransform` filled the hand's matrix at +0x7C): for a gun,
+  the rotation is blended a quarter of the way from identity (re-orthonormalized) and the translation scaled to 0.35.
+- **R3 off for the game** (0x820A00D8, the store of a controller's button word built in 0x8209FEE0): with
+  `ge_melee`, bit 0x80000 (R3) is cleared; the game crouches on either stick click.
+- **Doors and bodies** (0x820D7FE4, jump 0x820D8090, in the check for props a moving door would hit): a chr or player
+  prop whose chr is dying or dead (actiontype 4/5; a player only when down) doesn't stop a door.
+- **Co-op fog** (0x82117CB8 in `fogLoadLevelEnvironment`, r3 = player count): 0 in co-op, so the stage's solo
+  environment (fog, sky, clouds, z range) is loaded rather than its multiplayer one or the generic 200 entry.
 - **Co-op settings** (Help & Options, menu 0x21: draw 0x820FDD50, interface 0x820F1248): the list's 5 entries (lang
   ids at 0x8272C344, BACK = 0x9D66 last) become 6 (0x820FDE98, the draw loop's end), CO-OP SETTINGS before BACK; the
   6th's text replaces BACK's id after `langGet` (0x820FDDA0/0x820FDDA4). The crosshair's pick (0x8272C358, entry 4

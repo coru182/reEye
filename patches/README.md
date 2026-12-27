@@ -117,6 +117,10 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   controller.
 - **Guards** (around `chrlvActionTick` at 0x82130278 and 0x8211E94C): a guard's AI and attacks aim at "the current
   player", which is the nearest live player for each guard while it thinks.
+- **"Bond is in the room with pad"** (0x82127668 in `check_if_actor_is_at_preset`, the room compare): any live
+  player in the pad's room counts. That player becomes the current one for the rest of the chr's tick, and the chr's
+  script follows them for 30 s (`ge_coop_guard_pre`), so a scripted sequence such as Dam's bungee jump is about the
+  player who got there.
 - **Down and back** (0x820BF668 in `mp_respawn_handler`, 0x820BFC3C, 0x820BFD2C): a dead player waits as in
   multiplayer, but comes back only when a live partner has stood within 200 units of the body for 150 frames (in
   place of multiplayer's button press), next to a partner. `g_isBondKIA` is cleared while a partner stands; the

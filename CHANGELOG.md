@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.6
+
+- **Dam's bungee jump in co-op.** The mission scripts' "is Bond in the room with this pad" asked about one player,
+  the one nearest the chr running the script, so the jump at the end of Dam didn't start for the player who got
+  there. Any live player in the room counts now, and the script follows that player for the next 30 s (the jump,
+  "Bond below this height", the ending camera). The same check starts other scripted moments in other missions.
+
 ## 0.2.5
 
 - **A downed player's body stays.** Multiplayer fades a dead player's body out before the respawn, so the partner

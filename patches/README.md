@@ -205,6 +205,14 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   logs who carries it.
 - **Copied key** (0x820A4238, `get_keyanalyzer_flag`, return_on_true; player + 0x1118 `copiedgoldeneye`): its one
   caller is the "copy an item" objective; in co-op it answers for every player.
+- **Melee on R3** (`ge_melee`, solo and co-op, from 0x820BDDD8's per-player tick): a click of the right stick
+  (which the game doesn't use) on the player's controller queues the fist's strike (PUNCH1/PUNCH2_STRIKE, 0x1E/0x20;
+  the knife's slash for a knife) on the right hand (player + 0x928, 0x3A8 per hand) through its
+  `weapon_current_animation` (+0x28), which the gun tick starts from idle. The strike's motion is generic, so the gun
+  goes through it (the sniper rifle through its rifle-butt keyframes). At the strike (0x820AD0E4, jump 0x820AD0E8)
+  the hand's firing status isn't set for a gun, so it doesn't fire; instead, in that player's render pass
+  (`chraiCheckUseHeldItems`, 0x820CDDEC) `chraiFistAttackHandler(0, ITEM_FIST)` (0x820CD9E8) hits the chr in
+  reach.
 - **Co-op settings** (Help & Options, menu 0x21: draw 0x820FDD50, interface 0x820F1248): the list's 5 entries (lang
   ids at 0x8272C344, BACK = 0x9D66 last) become 6 (0x820FDE98, the draw loop's end), CO-OP SETTINGS before BACK; the
   6th's text replaces BACK's id after `langGet` (0x820FDDA0/0x820FDDA4). The crosshair's pick (0x8272C358, entry 4

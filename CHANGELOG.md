@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.19
+
+- **R3 hits with the gun in your hand.** Clicking the right stick swings what you hold at whoever is right in front
+  of you, with the punch's motion (the sniper rifle with its own rifle-butt motion) and the punch's damage, and
+  fires nothing. With bare fists it is a punch and with the knife a slash, the same as firing. It works solo and in
+  co-op, for every player. `ge_melee = false` turns it off.
+
 ## 0.2.18
 
 - **Bunker's "copy the GoldenEye key" for both players.** The objective asked whether the current player had

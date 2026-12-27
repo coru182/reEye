@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,497 @@
+@@ -310,3 +310,508 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -510,10 +510,21 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +name = "ge_coop_key_copied"
 +registers = ["r3"]
 +return_on_true = true
++# R3 melee (ge_melee): a punch strike queued on a gun doesn't fire the gun...
++[[midasm_hook]]
++address = 0x820AD0E4
++name = "ge_melee_strike"
++registers = ["r31"]
++jump_address_on_true = 0x820AD0E8
++# ...the fist's hit comes in that player's render pass, at chraiCheckUseHeldItems
++[[midasm_hook]]
++address = 0x820CDDEC
++name = "ge_melee_hit"
++registers = []
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,1513 @@
+@@ -0,0 +1,1582 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -565,6 +576,8 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +REXCVAR_DEFINE_BOOL(ge_friendly_fire, true, "Co-op", "Co-op players' shots and explosions hurt each other");
 +REXCVAR_DEFINE_BOOL(ge_hat_pickup, true, "Co-op",
 +                    "In co-op, Cross next to a hat shot off a guard puts it on (your partner sees it)");
++REXCVAR_DEFINE_BOOL(ge_melee, true, "Gameplay",
++                    "Clicking the right stick (R3) hits whoever is in front of you with the gun in your hand, solo and co-op");
 +REXCVAR_DEFINE_BOOL(ge_coop_vertical, false, "Co-op",
 +                    "Two-player co-op splits the screen side by side (true) or top and bottom (false)");
 +REXCVAR_DEFINE_INT32(ge_coop_revive_frames, 150, "Co-op",
@@ -1786,7 +1799,74 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  g_tank_told[cur] = in;
 +}
 +
++// R3 melee. The game punches with the fist (and the knife slashes) through the gun's animation states: Fire queues
++// PUNCH1/PUNCH2_STRIKE (0x1E/0x20), and past 30 ticks the strike sets the hand's firing status (0x820AD0E4) and moves
++// to its RECOVER state. Each player's pass of the level render then uses what the hands fired (chraiCheckUseHeldItems
++// 0x820CDDE0): a fist's firing status is chraiFistAttackHandler (0x820CD9E8), which hits the nearest chr in reach in
++// front of the player, from the props on their screen. Clicking the right stick (which the game doesn't use) queues
++// the same strike on the right hand whatever it holds: the gun goes through the punch's motion (the sniper rifle
++// through its own rifle-butt motion). At the strike the gun doesn't fire (ge_melee_strike), and in that player's
++// render pass the fist's hit happens (ge_melee_hit). Fists and the knife just attack as with Fire.
++namespace {
++constexpr uint32_t kOffHand = 0x928u;    // player->hands[0] (0x3A8 each): weaponnum +0
++constexpr uint32_t kHandState = 0x24u;   // ->weapon_action_state (0 idle)
++constexpr uint32_t kHandQueued = 0x28u;  // ->weapon_current_animation: the state to start from idle
++constexpr uint32_t kControlsLocked = 0x82F1E70Cu;
++constexpr uint32_t kItemFist = 1, kItemKnife = 2;
++bool g_r3_was[4] = {};
++uint32_t g_melee_swing[4] = {};
++bool g_melee_due[4] = {};
++}  // namespace
++
++void Melee() {
++  if (!REXCVAR_GET(ge_melee)) return;
++  uint8_t* b = membase();
++  const int me = int(LD32(b, kCurPlayerNum));
++  if (me < 0 || me > 3) return;
++  const uint32_t port = g_players >= 2 ? (me < g_players ? g_ports[me] : 4u) : (LD32(b, kMainPad) & 3u);
++  if (port > 3) return;
++  const bool now = ButtonHeld(port, rex::input::X_INPUT_GAMEPAD_RIGHT_THUMB);
++  const bool pressed = now && !g_r3_was[port];
++  g_r3_was[port] = now;
++  if (!pressed) return;
++  const uint32_t p = LD32(b, kCurPlayer);
++  if (!Alive(b, p) || LD32(b, p + kOffWatch) != 0 || LD32(b, kControlsLocked) != 0 || InTank(b, me)) return;
++  const uint32_t hand = p + kOffHand;
++  const uint32_t item = LD32(b, hand);
++  if (item == 0 || LD32(b, hand + kHandState) != 0) return;  // empty hand, or busy firing, reloading, switching
++  uint32_t state = (g_melee_swing[me]++ & 1) ? 0x20u : 0x1Eu;       // PUNCH2 / PUNCH1_STRIKE
++  if (item == kItemKnife) state = (state == 0x20u) ? 0x14u : 0x11u;  // KNIFE_SLASH2 / SLASH1_BEGIN
++  ST32(b, hand + kHandQueued, state);
++}
++
++// 0x820AD0E4, a punch strike's frame in the gun tick (hand r31): it is about to set the hand's firing status, which
++// would fire the gun. For an R3 hit with a gun, the fist's hit comes in this player's render pass instead.
++bool ge_melee_strike(PPCRegister& r31) {
++  uint8_t* b = membase();
++  const uint32_t item = LD32(b, r31.u32);
++  if (item == kItemFist || item == kItemKnife) return false;
++  const int me = int(LD32(b, kCurPlayerNum));
++  if (me >= 0 && me < 4) g_melee_due[me] = true;
++  return true;
++}
++
++// 0x820CDDEC, chraiCheckUseHeldItems for the current player's render pass.
++void ge_melee_hit() {
++  uint8_t* b = membase();
++  const int me = int(LD32(b, kCurPlayerNum));
++  if (me < 0 || me > 3 || !g_melee_due[me]) return;
++  g_melee_due[me] = false;
++  PPCContext* ctx = rex::runtime::ThreadState::Get()->context();
++  if (!ctx || !Alive(b, LD32(b, kCurPlayer))) return;
++  const PPCContext saved = *ctx;
++  ctx->r3.u64 = 0;
++  ctx->r4.u64 = kItemFist;
++  sub_820CD9E8(*ctx, b);  // chraiFistAttackHandler(GUNRIGHT, ITEM_FIST)
++  *ctx = saved;
++}
++
 +void ge_coop_player_tick() {
++  Melee();
 +  if (g_players < 2) return;
 +  ShareItemNames();
 +  LogInventory();

@@ -126,6 +126,10 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   chrlvTickDead (0x82123C20, the 90-frame fade that frees the slot) is skipped for marked guards, unless fewer than
   4 of `g_ChrSlots` (0x830612F4, count 0x830612F8, 0x2A4 each, free when ->model at +0x1C is 0) are free, when the
   oldest one fades. The AI command's fade (0x8212B928) is unchanged.
+- **Mission scripts**: "if Bond is dead" (0x821359D8, the current player's `bonddead`) is true only when every
+  player is down; "if Bond's y is below" (0x8213541C) compares the lowest live player. Dam's ending script
+  checks the first every tick and leaves for good on it. "Bond in the room with pad" (0x82133120, each chr and pad
+  once) and "all objectives completed" (0x82135B7C, on change) are logged.
 - **Down and back** (0x820BF668 in `mp_respawn_handler`, 0x820BFC3C, 0x820BFD2C): a dead player waits as in
   multiplayer, but comes back only when a live partner has stood within 200 units of the body for 150 frames (in
   place of multiplayer's button press), next to a partner. `g_isBondKIA` is cleared while a partner stands; the

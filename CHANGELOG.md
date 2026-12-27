@@ -6,6 +6,12 @@
   game faded each body out 90 frames after its death animation and freed its chr slot; kept bodies skip that fade. A
   script's own "fade this guard away" still fades, and when fewer than 4 chr slots are free (reinforcements spawn into
   them) the oldest kept body fades as before.
+- **Dam's ending in co-op, again.** The ending script checks "is Bond dead" every tick before it waits for Bond on
+  the bungee, and leaves for good when the answer is yes. In co-op that was asked about whichever player the script
+  had, so a player who went down for a moment (waiting for a revive) ended it, and the jump never started. Scripts now
+  hear "dead" only when everyone is down, and "Bond is below this height" goes by the lowest live player. The log now
+  says which room checks the scripts run and whether "all objectives completed" said yes, so a log of a failed
+  ending shows why.
 - **Player 2's controls match player 1's.** The control style (which stick moves and which looks) is kept in the
   controller's profile too, and only the first controller has one: players 2 to 4 always had style 0 whatever player 1
   used, and the watch's control-style option changed nothing for them. Each now has their own style and on/off

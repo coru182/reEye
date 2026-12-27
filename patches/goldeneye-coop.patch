@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,384 @@
+@@ -310,3 +310,402 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -377,6 +377,24 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +name = "ge_body_dead_tick"
 +registers = ["r3"]
 +return_on_true = true
++# mission scripts: "if Bond is dead" only when everyone is down, "Bond below this height" for the lowest player,
++# and the ending's checks logged
++[[midasm_hook]]
++address = 0x821359D8
++name = "ge_coop_script_dead"
++registers = ["r11"]
++[[midasm_hook]]
++address = 0x8213541C
++name = "ge_coop_script_low"
++registers = ["f0"]
++[[midasm_hook]]
++address = 0x82133120
++name = "ge_coop_log_room"
++registers = ["r3", "r4"]
++[[midasm_hook]]
++address = 0x82135B7C
++name = "ge_coop_log_objectives"
++registers = ["r3", "r22"]
 +# a dead co-op player comes back only when a partner revives them
 +[[midasm_hook]]
 +address = 0x820BFC24
@@ -400,7 +418,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,797 @@
+@@ -0,0 +1,851 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -424,6 +442,8 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +#include <cstdio>
 +#include <cstring>
 +#include <deque>
++#include <map>
++#include <set>
 +
 +#include "ge_init.h"  // PPCRegister/PPCContext + generated function decls
 +#include <rex/cvar.h>
@@ -484,6 +504,9 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +int g_tick_player = -1;       // the player of that view
 +bool g_tick_held = false;     // g_ClockTimer is zeroed for this guard tick
 +uint32_t g_tick_clock = 0;    // and its value
++std::set<uint64_t> g_room_checks;   // (chr, pad) pairs whose "Bond in the room with pad" was logged
++std::map<uint32_t, uint32_t> g_obj_done;  // a chr's last "all objectives completed" answer, logged on change
++int g_dead_logs = 0;                // "if Bond is dead" answers changed by co-op, logged (the first few)
 +std::deque<uint32_t> g_corpses;  // dead guards kept on the floor (ge_keep_bodies), oldest first
 +uint32_t g_revive[4] = {};    // a dead player's revive progress, in frames
 +bool g_down_told[4] = {};     // their partners were told they are down
@@ -569,6 +592,9 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  const int was = g_players;
 +  g_players = 0;
 +  g_corpses.clear();
++  g_room_checks.clear();
++  g_obj_done.clear();
++  g_dead_logs = 0;
 +  g_in_guard = false;
 +  g_guard_saved = -1;
 +  g_tick_frame = ~0u;
@@ -1022,6 +1048,52 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  // only inside a guard's tick, where ge_coop_guard_post puts the current player back
 +  if (g_in_guard && int(LD32(b, kCurPlayerNum)) != who) SetCurPlayer(b, who);
 +  if (r30.u32) SetFocus(b, r30.u32, who);
++}
++
++// 0x821359D8, the scripts' "if Bond is dead" (r11 = the current player's bonddead): in co-op, only when everyone is
++// down. Dam's ending script checks it every tick before "Bond in the room with the bungee", and leaves for good when
++// it's true: a player down for a moment, waiting for a revive, ended it, so the jump could never start.
++void ge_coop_script_dead(PPCRegister& r11) {
++  if (g_players < 2) return;
++  uint8_t* b = membase();
++  bool anyone = false;
++  for (int i = 0; i < g_players; ++i) anyone = anyone || Alive(b, Player(b, i));
++  if (r11.u32 != 0 && anyone && g_dead_logs < 8) {
++    ++g_dead_logs;
++    REXKRNL_INFO("reEye co-op: a script asked \"is Bond dead\" about player {}, who is down: no, a partner is up",
++                 LD32(b, kCurPlayerNum) + 1);
++  }
++  r11.u64 = anyone ? 0 : 1;
++}
++
++// 0x8213541C, the scripts' "if Bond is below this height" (f0 = the current player's y, compared with f31): in
++// co-op, the lowest live player (Dam's ending waits for the jumper to fall below the dam's foot).
++void ge_coop_script_low(PPCRegister& f0) {
++  if (g_players < 2) return;
++  uint8_t* b = membase();
++  for (int i = 0; i < g_players; ++i) {
++    const uint32_t p = Player(b, i);
++    if (!Alive(b, p)) continue;
++    const float y = LDF32(b, LD32(b, p + kOffProp) + kOffPos + 4);
++    if (y < f0.f64) f0.f64 = y;
++  }
++}
++
++// 0x82133120, the scripts' "if Bond is in the room with pad" (r3 = chr, r4 = pad; each pair logged once), and
++// 0x82135B7C, "if all the objectives are completed" (r3 = the answer, r22 = chr; logged when it changes): so a log
++// shows how a mission's ending went.
++void ge_coop_log_room(PPCRegister& r3, PPCRegister& r4) {
++  if (g_players < 2) return;
++  if (!g_room_checks.insert((uint64_t(r3.u32) << 32) | r4.u32).second) return;
++  REXKRNL_INFO("reEye co-op: chr {:#x} checks \"Bond in the room with pad {:#x}\"", r3.u32, r4.u32);
++}
++
++void ge_coop_log_objectives(PPCRegister& r3, PPCRegister& r22) {
++  if (g_players < 2) return;
++  auto it = g_obj_done.find(r22.u32);
++  if (it != g_obj_done.end() && it->second == r3.u32) return;
++  g_obj_done[r22.u32] = r3.u32;
++  REXKRNL_INFO("reEye co-op: chr {:#x} checks \"all objectives completed\": {}", r22.u32, r3.u32 ? "yes" : "no");
 +}
 +
 +// 0x82130278 and 0x8211E94C, before chrlvActionTick(r3 = chr): a guard's AI and actions aim at "the current player"

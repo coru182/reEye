@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,434 @@
+@@ -310,3 +310,439 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -427,6 +427,11 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +name = "ge_coop_friendly_fire"
 +registers = ["r6"]
 +return_on_true = true
++# in co-op, Cross next to a hat shot off a guard puts it on (ge_hat_pickup)
++[[midasm_hook]]
++address = 0x820BDDD8
++name = "ge_coop_hat_pickup"
++registers = []
 +# no RETURN TO ARCADE on the main menu (it crashes)
 +[[midasm_hook]]
 +address = 0x820F7A24
@@ -450,7 +455,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,1025 @@
+@@ -0,0 +1,1108 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -496,6 +501,8 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +                    "Dead guards stay on the floor until the mission ends (solo and co-op), instead of fading out");
 +REXCVAR_DEFINE_INT32(ge_coop_players, 4, "Co-op", "The most players in a co-op mission (2 to 4)");
 +REXCVAR_DEFINE_BOOL(ge_friendly_fire, true, "Co-op", "Co-op players' shots and explosions hurt each other");
++REXCVAR_DEFINE_BOOL(ge_hat_pickup, true, "Co-op",
++                    "In co-op, Cross next to a hat shot off a guard puts it on (your partner sees it)");
 +// ge_coop and ge_friendly_fire are the choices the menus start with; Triangle and Square there change them until the
 +// game closes.
 +
@@ -570,6 +577,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  uint32_t v = __builtin_bswap32(val);
 +  std::memcpy(b + ga, &v, 4);
 +}
++inline uint16_t LD16(uint8_t* b, uint32_t ga) { return uint16_t(b[ga] << 8 | b[ga + 1]); }
 +inline float LDF32(uint8_t* b, uint32_t ga) {
 +  uint32_t v = LD32(b, ga);
 +  float f;
@@ -1456,6 +1464,86 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +}
 +void ge_menu_hide_arcade_r30(PPCRegister& r3, PPCRegister& r30) {
 +  if (r30.u32 == 7) r3.u64 = 0;
++}
++
++// A hat shot off a guard lies on the floor as a free object in g_HatSlots (10 x 0x80: obj modelnum halfword +4,
++// prop +0x10; free slots have no prop). prop->parent (+0x20) is the chr wearing it, prop->obj/chr +8.
++constexpr uint32_t kHatSlots = 0x82F303F0u;
++constexpr int kHatCount = 10;
++constexpr uint32_t kHatSize = 0x80u;
++constexpr uint32_t kChrHat = 0x1D8u;  // chr->handle_positiondata_hat
++constexpr float kHatReach = 120.f;    // about a step
++bool g_cross_was[4] = {};
++
++// Cross on a controller, newly pressed since the last call for that port.
++bool CrossPressed(uint32_t port) {
++  const bool now = ButtonHeld(port, rex::input::X_INPUT_GAMEPAD_A);
++  const bool was = g_cross_was[port & 3];
++  g_cross_was[port & 3] = now;
++  return now && !was;
++}
++
++// 0x820BDDD8 in the player's tick (before the bottom message's tick, a call with no arguments, so nothing lives in
++// the volatile registers): in co-op, Cross next to a hat on the floor puts it on the player's chr, the way the
++// game gives a guard a hat (hatCreateForChr), and frees the one on the floor (objFreePermanently). Their partners
++// see it; their own first-person view doesn't show their head. A downed partner in reach comes first: Cross
++// revives them.
++void ge_coop_hat_pickup() {
++  if (g_players < 2 || !REXCVAR_GET(ge_hat_pickup)) return;
++  uint8_t* b = membase();
++  const int me = int(LD32(b, kCurPlayerNum));
++  if (me < 0 || me >= g_players || WatchPlayer() >= 0) return;
++  const uint32_t p = Player(b, me);
++  if (!CrossPressed(g_ports[me]) || !Alive(b, p)) return;
++  const uint32_t prop = LD32(b, p + kOffProp);
++  const uint32_t chr = prop ? LD32(b, prop + 8) : 0;
++  if (!chr || LD32(b, chr + kChrHat)) return;  // no chr, or already wearing one
++  const float x = LDF32(b, prop + kOffPos), y = LDF32(b, prop + kOffPos + 4), z = LDF32(b, prop + kOffPos + 8);
++  for (int i = 0; i < g_players; ++i) {  // a downed partner in reach: Cross is for them
++    const uint32_t q = Player(b, i);
++    if (i == me || !q || Alive(b, q) || !LD32(b, q + kOffProp)) continue;
++    const uint32_t body = LD32(b, q + kOffProp);
++    const float dx = LDF32(b, body + kOffPos) - x, dz = LDF32(b, body + kOffPos + 8) - z;
++    if (dx * dx + dz * dz <= kReviveReach * kReviveReach) return;
++  }
++  uint32_t hat = 0;
++  float best = kHatReach * kHatReach;
++  for (int i = 0; i < kHatCount; ++i) {
++    const uint32_t slot = kHatSlots + kHatSize * uint32_t(i);
++    const uint32_t hp = LD32(b, slot + 0x10);
++    if (!hp || LD32(b, hp + 0x20)) continue;  // free slot, or on someone's head
++    const float dx = LDF32(b, hp + kOffPos) - x, dy = LDF32(b, hp + kOffPos + 4) - y,
++                dz = LDF32(b, hp + kOffPos + 8) - z;
++    const float d = dx * dx + dz * dz;
++    if (d <= best && dy * dy <= 250.f * 250.f) best = d, hat = slot;
++  }
++  if (!hat) return;
++  // hatApplyToChr attaches to the head: chr->model (+0x1C) -> obj (+8) -> switches (+8), [6]
++  const uint32_t model = LD32(b, chr + 0x1C);
++  const uint32_t mobj = model ? LD32(b, model + 8) : 0;
++  const uint32_t sw = mobj ? LD32(b, mobj + 8) : 0;
++  if (!sw || !LD32(b, sw + 0x18)) {
++    REXKRNL_INFO("reEye co-op: player {}'s model has no head to put a hat on", me + 1);
++    return;
++  }
++  PPCContext* ctx = rex::runtime::ThreadState::Get()->context();
++  if (!ctx) return;
++  const uint32_t modelnum = LD16(b, hat + 4);
++  const PPCContext saved = *ctx;
++  ctx->r3.u64 = chr;
++  ctx->r4.u64 = modelnum;
++  ctx->r5.u64 = 0;
++  sub_820E3EA0(*ctx, b);  // hatCreateForChr(chr, modelnum, 0)
++  const uint32_t worn = ctx->r3.u32;
++  if (worn) {
++    ctx->r3.u64 = hat;
++    ctx->r4.u64 = 1;
++    ctx->r5.u64 = 0;
++    sub_820E0138(*ctx, b);  // objFreePermanently(the hat on the floor)
++  }
++  *ctx = saved;
++  REXKRNL_INFO("reEye co-op: player {} {} a hat (model {:#x})", me + 1, worn ? "put on" : "could not put on", modelnum);
++  if (worn) TellPlayer(me, "YOU PUT ON THE HAT");
 +}
 +
 +// 0x820CDFA4 in the prop collision-size dispatcher, a player's prop (it replaces GoldenEye-Recomp's hook there,

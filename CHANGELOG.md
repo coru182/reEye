@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.11
+
+- **Wear a guard's hat.** In co-op, shoot a guard's hat off and press Cross next to it: it goes on your head, the
+  way the game gives guards their hats, and your partner sees it (your own view doesn't show your head). A downed
+  partner next to you comes first (Cross revives them), and you wear one hat at a time. `ge_hat_pickup = false`
+  turns it off.
+
 ## 0.2.10
 
 - **A revived player keeps what they had.** Coming back works as a multiplayer respawn, which empties the inventory

@@ -111,6 +111,7 @@ back. In co-op, Square there turns friendly fire on or off. It's new and still b
 - A player who goes down stays down, their body on the floor and on the radar, until a partner next to them holds
   Cross for 2.5 seconds. The mission fails only when everyone is down at the same time (on the Dam, also when you
   jump without a downed partner). A revived player keeps everything they had: weapons, ammo, keys and mission items.
+- Shoot a guard's hat off and press Cross next to it to put it on (your partner sees it on you).
 - Players pass through each other, and there is no intro flyby.
 - Start opens the watch (objectives, options) for the player who presses it, full screen, and pauses everyone. That
   player uses it with their own controller (their own control style and options, too), and only they can close it.
@@ -125,6 +126,7 @@ Settings go in `/data/reeye/ge.toml` (create it over FTP), one `name = value` pe
 | `ps5_output_height` | `2160` | The picture sent to the TV: `2160`, `1440` or `1080` (16:9; the PS5 scales it to your TV). |
 | `ge_look_upright` | `true` | Sets the game's Look Up/Down option to Upright (push up to look up). `false` leaves the game's own setting. |
 | `ge_coop` | `false` | What the menus start with: one player (`false`) or co-op (`true`, a split screen when more than one controller is on). Triangle on the main or difficulty menu changes it. |
+| `ge_hat_pickup` | `true` | In co-op, Cross next to a hat shot off a guard puts it on; your partner sees it. |
 | `ge_friendly_fire` | `true` | Co-op players' shots and explosions hurt each other. Square on the main or difficulty menu (in co-op) changes it. |
 | `ge_coop_players` | `4` | The most players in a co-op mission (2 to 4). |
 | `ge_keep_bodies` | `true` | Dead guards stay on the floor until the mission ends (solo and co-op). `false`: they fade out as in the original. |

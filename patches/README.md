@@ -151,5 +151,9 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   the ammo reset and the starting items (0x820BF8E0). `g_isBondKIA` is cleared while a partner stands; the
   solo death camera (then "mission failed") once nobody is. Messages go through `hudmsgBottomShow` (0x820B4260). The body doesn't fade out
   (0x820BFC24, `currentPlayerStartChrFade` to 1 in place of 0) and stays on the radar (0x820CBBE4).
+- **Hats** (`ge_hat_pickup`, 0x820BDDD8 in the player's tick): in co-op, Cross within 120 units of a hat lying free
+  in `g_HatSlots` (0x82F303F0, 10 x 0x80, prop +0x10 with no parent at prop + 0x20) calls
+  `hatCreateForChr(player's chr, the hat's model, 0)` (0x820E3EA0) and `objFreePermanently` (0x820E0138) on the floor
+  one. A downed partner in revive reach comes first, and a player already wearing one doesn't take another.
 - **Players pass through each other** (0x820CDFA4, which replaces GoldenEye-Recomp's online-only hook there); guards
   still collide with every player.

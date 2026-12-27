@@ -59,8 +59,8 @@ the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), and on reKing's PS5 p
 - **The community's fixes.** GoldenEye-Recomp's hooks and the GoldenEye community's data fixes come with it.
 - **Look Up/Down: Upright.** Pushing up looks up from the start. The game's own option still changes it, and a
   setting brings back the game's default.
-- **DualSense, up to four.** The 360 controller's layout on the DualSense, with vibration, and split screen with
-  up to four controllers.
+- **DualSense, up to four.** The 360 controller's layout on the DualSense, and split screen with up to four
+  controllers. Adaptive triggers, haptics, light bar, speaker and gyro aiming ([below](#dualsense)).
 - **Melee on R3.** Click the right stick to hit whoever is in front of you with the gun in your hand, without
   switching to fists.
 - **Co-op missions (experimental).** The solo missions in split screen for 2 to 4 players, guards and objectives
@@ -98,7 +98,26 @@ the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), and on reKing's PS5 p
 | Stick clicks | L3 / R3 |
 | D-pad | D-pad |
 
-The controller of the PS5 user who started the app is player 1. Vibration works.
+The controller of the PS5 user who started the app is player 1.
+
+### DualSense
+
+Help & Options > DualSense turns each of these on and off, in the menus before a mission (saved to `ge.toml`). They
+work for every player with a DualSense, solo and in split screen. They are new, and not tried on a console yet: if you
+feel no vibration at all, set it to Classic.
+
+- **Adaptive triggers.** R2 is each gun's own trigger: light on the silenced PP7, a hard break on the magnum, the
+  shotgun and the rocket launcher. The shot leaves where the trigger gives way. Automatic guns shake it at their own
+  rate of fire. It goes loose with an empty magazine and while reloading. L2 has a light resistance for aiming, more
+  with the sniper rifle.
+- **Vibration: haptic.** Each gun has its own knock, felt on the side of the hand that fired when you carry two, and so
+  do hits and reloads. *Classic* is the game's own rumble, the same for every gun. If the PS5 doesn't let the app
+  play haptics, it uses the classic one by itself.
+- **Light bar.** Health, from green to yellow to red, bluer with armour. It pulses red when little is left or you are
+  down, and flashes white at each hit.
+- **Controller speaker.** Your own reloads, empty clicks, pickups and watch also sound on the controller.
+- **Gyro aiming.** Off at first. *While aiming* turns the view as you turn the controller with L2 held; *always* does
+  it all the time.
 
 **Split screen (up to 4 players):** each extra player needs a PS5 user signed in on their controller (a guest is
 fine): press the PS button on the controller and pick a user. The app gives controllers 2 to 4 to those users in
@@ -138,7 +157,8 @@ to look at.
 ## Settings
 
 Settings go in `/data/reeye/ge.toml` (create it over FTP), one `name = value` per line. They apply at the next start.
-Help & Options > Co-op settings rewrites this file when you change a setting there (it keeps the values, not comments).
+Help & Options > Co-op settings and DualSense rewrite this file when you change a setting there (they keep the values,
+not comments).
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -154,6 +174,13 @@ Help & Options > Co-op settings rewrites this file when you change a setting the
 | `ge_keep_bodies` | `true` | Dead guards stay on the floor until the mission ends (solo and co-op). `false`: they fade out as in the original. Also in Co-op settings. |
 | `ge_melee` | `true` | Clicking the right stick (R3) hits whoever is in front of you with the gun in your hand (the punch's damage, no shot), solo and co-op; the left stick click crouches. `false`: R3 crouches, as in the original. |
 | `ge_remaster_water` | `true` | With the remastered graphics, Frigate's sea is drawn with the classic water (the remaster has none). `false`: the flat sea of the original remaster. |
+| `ge_triggers` | `true` | Adaptive triggers. Also in the DualSense settings, like the next four. |
+| `ge_haptics` | `true` | Each gun, hit and reload has its own knock. `false`: the game's plain rumble. |
+| `ge_light_bar` | `true` | The light bar shows the player's health. `false`: it keeps the PS5's colour. |
+| `ge_pad_speaker` | `true` | Reloads, pickups and the watch also sound on the controller. |
+| `ge_gyro` | `0` | Aim by turning the controller: `0` off, `1` while aiming (L2), `2` always. |
+| `ge_gyro_sens` | `1.5` | How far the view turns for a turn of the controller (0.1 to 10). |
+| `ge_pad_speaker_volume` | `0.7` | How loud the controller's speaker is (0 to 1). |
 | `ge_bots` | `0` | Test bots: `1` plays players 1 and 2, `2` only player 2, `0` none. L3 + R3 for a second changes it while playing. |
 | `ge_bots_stage` | `-1` | With `ge_bots`, the mission the bots start by themselves when the game opens: `1` (Dam) to `20` (Egypt). `-1`: none. |
 | `ge_bots_difficulty` | `-1` | The difficulty of the missions the bots start: `0` Agent, `1` Secret Agent, `2` 00 Agent, `-1` the one selected. |
@@ -292,7 +319,7 @@ By hand instead: build as above, then on GitHub **Releases > Draft a new release
   `rexglue-ps5.patch` (guest memory on the PS5's 16 KB pages, fibers, the clock, the Vulkan surface on VideoOut,
   sceAudioOut, the exception handler), `goldeneye-ps5.patch` (the hooks on the PS5, Look Up/Down),
   `goldeneye-coop.patch` (co-op missions) and `ffmpeg-ps5.patch`.
-- `ps5/`: the PS5 host, from reKing: the entry point and app shell, the DualSense through libScePad, crash reports,
+- `ps5/`: the PS5 host, from reKing: the entry point and app shell, the DualSense through libScePad and libSceAudioOut, crash reports,
   the optional heap checker, and POSIX calls the PS5 doesn't allow from an app.
 - [reUndr-ps5](https://github.com/bystritskiy/reUndr-ps5) by bystritskiy: the pinned PS5 toolchain (mihawk-99's
   PS5_PayloadSDK and PS5_Vulkan with Mesa RADV), its link recipe and packaging tool, as reKing pins it.

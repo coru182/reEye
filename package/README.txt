@@ -24,7 +24,9 @@ Cross, Circle, Square, Triangle    A, B, X, Y
 L1 / R1, L2 / R2                   the bumpers and triggers
 L3 / R3                            the stick clicks; R3 hits with the gun in your hand (melee)
 Options / touchpad click           Start / Back
-The controller of the user who started the app is player 1. Vibration works.
+The controller of the user who started the app is player 1.
+DualSense (Help & Options > DualSense turns each on and off): adaptive triggers (each gun has its own pull), haptics,
+health on the light bar, reloads and pickups on the controller's speaker, and gyro aiming (off at first).
 Split screen (up to 4 players): sign a PS5 user in on each extra controller (press its PS button and pick a user;
 a guest is fine). Controllers 2 to 4 go to those users in turn.
 Co-op missions (experimental): with two or more controllers on when a solo mission starts, it is played in split
@@ -38,7 +40,8 @@ watch for the player who presses it, full screen; they use it with their own con
 Settings
 --------
 Put them in /data/reeye/ge.toml (create it over FTP), one "name = value" per line. They apply at the next start.
-Co-op settings (Help & Options) rewrites the file when you change something there (values kept, comments not).
+Co-op settings and DualSense (Help & Options) rewrite the file when you change something there (values kept,
+comments not).
   resolution_scale = 3          the game draws at 1280x720 times this: 3 = 4K (default), 2 = 1440p, 1 = 720p
   ps5_output_height = 2160      the picture sent to the TV: 2160 (default), 1440 or 1080
   ge_look_upright = true        Look Up/Down set to Upright (default); false keeps the game's own setting
@@ -46,6 +49,13 @@ Co-op settings (Help & Options) rewrites the file when you change something ther
   ge_friendly_fire = true       co-op players' shots hurt each other (default); false = they don't
   ge_hat_pickup = true          in co-op, Cross next to a hat shot off a guard puts it on (default); false = off
   ge_coop_players = 4           the most players in a co-op mission (2 to 4)
+  ge_triggers = true            adaptive triggers (default); false = plain ones
+  ge_haptics = true             each gun, hit and reload has its own knock (default); false = the game's plain rumble
+  ge_light_bar = true           the light bar shows your health (default); false = the PS5's colour
+  ge_pad_speaker = true         reloads, pickups and the watch also sound on the controller (default)
+  ge_pad_speaker_volume = 0.7   how loud, 0 to 1
+  ge_gyro = 0                   aim by turning the controller: 0 = off, 1 = while aiming (L2), 2 = always
+  ge_gyro_sens = 1.5            how far the view turns for a turn of the controller
   ge_bots = 0                  test bots that play the campaign: 1 = players 1 and 2, 2 = only player 2, 0 = off
                                (or hold both sticks in, L3 + R3, for a second in a mission)
   ge_bots_stage = -1           the mission they start by themselves, 1 (Dam) to 20 (Egypt); -1 = none

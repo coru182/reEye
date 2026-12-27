@@ -2,6 +2,7 @@
 // started the app; 2 to 4 are the other signed-in users whose controllers are on (guest accounts will do), for the
 // game's split screen. The pad data prefix, button bits and user handling follow reSplit2's and reKing's
 // ps5/input_ps5.cpp (from reUndr's input_ps5.c, MIT, bystritskiy).
+// What a DualSense does beyond that (adaptive triggers, light bar, haptics, speaker, gyro) is in dualsense_ps5.cpp.
 // ReXGlue's default input system takes it in place of SDL's gamepads on the PS5 (patches/rexglue-ps5.patch).
 #include <algorithm>
 #include <chrono>
@@ -14,6 +15,8 @@
 #include <rex/input/input.h>
 #include <rex/input/input_driver.h>
 #include <rex/logging.h>
+
+#include "dualsense_ps5.h"
 
 extern "C" {
 int scePadInit(void);
@@ -119,6 +122,7 @@ class Ps5InputDriver final : public InputDriver {
     std::lock_guard<std::mutex> lock(lock_);
     if (!Read(user_index, d)) return X_ERROR_DEVICE_NOT_CONNECTED;
     Slot& s = slots_[user_index];
+    reeye::ds::Update(int(user_index), reinterpret_cast<const uint8_t*>(&d), d.l2, d.r2);
     uint16_t buttons = 0;
     for (const auto& b : kButtons) {
       if (d.buttons & b.ps5) buttons |= b.xbox;
@@ -148,7 +152,7 @@ class Ps5InputDriver final : public InputDriver {
     if (vibration) {
       const uint8_t motors[2] = {uint8_t(uint16_t(vibration->left_motor_speed) >> 8),
                                  uint8_t(uint16_t(vibration->right_motor_speed) >> 8)};
-      scePadSetVibration(s.handle, motors);
+      if (!reeye::ds::Rumble(int(user_index), motors[0], motors[1])) scePadSetVibration(s.handle, motors);
     }
     return X_ERROR_SUCCESS;
   }
@@ -174,16 +178,21 @@ class Ps5InputDriver final : public InputDriver {
     s.connected = on;
     REXLOG_INFO("input: controller {} {} (user {:X})", port + 1, on ? "connected" : "disconnected",
                 uint32_t(s.user));
+    if (on) {
+      reeye::ds::Attach(port, s.user, s.handle);
+    } else {
+      reeye::ds::Detach(port);
+    }
   }
 
   void Release(int port) {
     Slot& s = slots_[port];
+    Connection(port, false);  // while its handle is still open
     if (s.handle >= 0) {
       const uint8_t stop[2] = {0, 0};
       scePadSetVibration(s.handle, stop);
       if (s.owned) scePadClose(s.handle);
     }
-    Connection(port, false);
     s.handle = -1;
     s.owned = false;
   }

@@ -294,3 +294,32 @@ mission). It applies after `goldeneye-coop.patch` and touches it in one place: a
 - **By force**: a bot stuck for 4 to 7 seconds is moved to the next point of its way, a door that doesn't open in 5
   seconds is opened, a thing that takes no damage is destroyed. Each is a `reEye bots: FORCED` line in the log.
 - `ge_bots_stage` and the campaign start missions through the main loop's next stage (0x82423DFC).
+
+## goldeneye-z-dualsense.patch
+
+What a DualSense does beyond the 360 controller: `src/ge_dualsense.cpp`, `src/ge_dualsense.h`, and its settings page in
+`ge_coop.cpp`. The `z` keeps it last: it builds on the patches above. The game side decides what each controller should
+feel, show and play; `ps5/dualsense_ps5.cpp` does it (elsewhere a stand-in, which writes it to the log when
+`REEYE_DUALSENSE_LOG` is set).
+
+- **Each player's tick** (`ge_coop_player_tick`, 0x820BDDD8, solo too). From the player's two hands (player + 0x928,
+  0x3A8 each): the weapon (+0), its state (+0x24, the N64's `GUN_ANIM_STATE`) and the rounds in the magazine (+0x2C). A
+  round less is a shot. A gun's magazine size and automatic rate come from the game's weapon table (0x82421968, 0x38
+  each, `WeaponStats` at +0xC). Health and armour are floats at player + 0x1E4 / 0x1E8.
+- **The trigger's press point**: the game takes L2 and R2 as pressed above 15 of 255 (0x820A00E4), long before a
+  DualSense trigger set to give way does. So a gun with such a trigger tells the controller side where to report it
+  pressed and released, and the game sees 0 or 255.
+- **When the game stops** (menus, loading, the watch) nobody sets the controller, and after a quarter of a second its
+  triggers are free and its light is the PS5's again.
+- **The speaker** (0x82144920, the game plays sound r4 with the sound manager r6): sounds a player's hands and watch
+  make are also sent to their controller. They come from the game's own bank: the manager's table (+0xC) turns the
+  number into a cue, `sfx.xsb` the cue into a wave, and `sfx.xwb` has it as 16-bit PCM.
+- **Gyro aiming** adds the controller's turn to the view angles (player + 0x254 / 0x264, degrees); `ge_gyro` 1 only
+  while the player aims (+0x22C).
+- **The settings page**: Help & Options has 7 entries now, DUALSENSE after CO-OP SETTINGS. Its list starts one row
+  higher (0x8272C35C, 122 instead of 150), or the last one would sit on the bottom edge of the screen (330 high).
+
+On the PS5: triggers, light and motion through libScePad; haptics and speaker through libSceAudioOut's ports for a
+controller (types 10 and 4, 48 kHz, 256 samples), one thread for each controller, asleep when nothing plays. The
+actuators play the port only in vibration mode 1 and the motor levels work only in mode 2, so a controller changes to 1
+once its port is open and goes back to 2 if it fails.

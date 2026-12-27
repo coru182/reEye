@@ -4,6 +4,8 @@
 
 - **R3 no longer crouches.** The game crouched on either stick click, so R3 hit and crouched at once. With `ge_melee`
   on, the game doesn't see R3; the left stick click still crouches. `ge_melee = false` gives R3 back its crouch.
+- **A tidier R3 hit.** With a gun, the fist's motion swung the arm so far that its cut end showed. The gun now jabs
+  forward with a third of the fist's movement and a quarter of its turn.
 - **Bodies don't block doors.** A dead guard (kept by `ge_keep_bodies`) or a downed co-op player lying in a doorway
   stopped the door half open. Doors now pass through bodies.
 - **Co-op uses the mission's own sky, fog and draw distance.** The game picks them by the number of players, and a

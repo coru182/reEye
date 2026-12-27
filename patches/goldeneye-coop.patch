@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,529 @@
+@@ -310,3 +310,534 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -542,10 +542,15 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +address = 0x82117CB8
 +name = "ge_coop_fog"
 +registers = ["r3"]
++# the R3 hit's motion with a gun, toned down from the fist's
++[[midasm_hook]]
++address = 0x820AD0F4
++name = "ge_melee_motion"
++registers = ["r3", "r31"]
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,1645 @@
+@@ -0,0 +1,1681 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -1896,6 +1901,42 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  const int me = int(LD32(b, kCurPlayerNum));
 +  if (me >= 0 && me < 4) g_melee_due[me] = true;
 +  return true;
++}
++
++// 0x820AD0F4, right after a punch's motion was sampled into the hand's matrix (hand r31, field_8EC at +0x7C, r3 = still
++// moving). The fist's motion swings the arm out and turns it, which with a gun showed the cut end of Bond's arm. For
++// an R3 hit with a gun the motion is toned down: the move to a third of the fist's way, the turn to a quarter, so the
++// gun jabs forward without the arm leaving its place.
++void ge_melee_motion(PPCRegister& r3, PPCRegister& r31) {
++  if (r3.u32 == 0) return;
++  uint8_t* b = membase();
++  const uint32_t hand = r31.u32;
++  const uint32_t item = LD32(b, hand);
++  if (item == kItemFist || item == kItemKnife) return;
++  const uint32_t mtx = hand + 0x7Cu;
++  float m[4][4];
++  for (int i = 0; i < 4; ++i)
++    for (int j = 0; j < 4; ++j) m[i][j] = LDF32(b, mtx + 4u * uint32_t(i * 4 + j));
++  constexpr float kTurn = 0.25f, kMove = 0.35f;
++  for (int i = 0; i < 3; ++i)
++    for (int j = 0; j < 3; ++j) m[i][j] = (i == j ? 1.f : 0.f) + kTurn * (m[i][j] - (i == j ? 1.f : 0.f));
++  // make the 3x3 a rotation again (Gram-Schmidt on its rows)
++  for (int i = 0; i < 3; ++i) {
++    for (int k = 0; k < i; ++k) {
++      const float d = m[i][0] * m[k][0] + m[i][1] * m[k][1] + m[i][2] * m[k][2];
++      for (int j = 0; j < 3; ++j) m[i][j] -= d * m[k][j];
++    }
++    const float n = std::sqrt(m[i][0] * m[i][0] + m[i][1] * m[i][1] + m[i][2] * m[i][2]);
++    if (n < 1e-4f) return;  // degenerate: leave the game's matrix
++    for (int j = 0; j < 3; ++j) m[i][j] /= n;
++  }
++  for (int j = 0; j < 3; ++j) m[3][j] *= kMove;
++  for (int i = 0; i < 4; ++i)
++    for (int j = 0; j < 4; ++j) {
++      uint32_t v;
++      std::memcpy(&v, &m[i][j], 4);
++      ST32(b, mtx + 4u * uint32_t(i * 4 + j), v);
++    }
 +}
 +
 +// 0x820CDDEC, chraiCheckUseHeldItems for the current player's render pass.

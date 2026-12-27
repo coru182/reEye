@@ -217,6 +217,8 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   the hand's firing status isn't set for a gun, so it doesn't fire; instead, in that player's render pass
   (`chraiCheckUseHeldItems`, 0x820CDDEC) `chraiFistAttackHandler(0, ITEM_FIST)` (0x820CD9E8) hits the chr in
   reach.
+- **The R3 hit's motion** (0x820AD0F4, after `gunSample1PTransform` filled the hand's matrix at +0x7C): for a gun,
+  the rotation is blended a quarter of the way from identity (re-orthonormalized) and the translation scaled to 0.35.
 - **R3 off for the game** (0x820A00D8, the store of a controller's button word built in 0x8209FEE0): with
   `ge_melee`, bit 0x80000 (R3) is cleared; the game crouches on either stick click.
 - **Doors and bodies** (0x820D7FE4, jump 0x820D8090, in the check for props a moving door would hit): a chr or player

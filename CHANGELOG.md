@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.9
+
+- **Guards' sounds near every player.** Each player has a sound "listener", numbered by a function that counts the
+  players of a multiplayer game, 1 in a solo mode, so in co-op both players shared one and it sat with the last
+  player written: player 1 heard no guards (shots or hits) once they were far from player 2. Every co-op player
+  has their own listener now, and each sound is heard from the nearest one.
+- **Player 2's Look Up/Down, for real.** Changing it in player 2's watch changed player 1's: the watch menus run as
+  player 1, and player 2's controller could find a profile with Reverse. Players 2 to 4 now keep their own options
+  and control style whatever profile the game finds, the watch changes the options of the player who opened it, and
+  until they pick, they have player 1's. The log says each player's options when they change.
+- **Revive by holding Cross.** Standing next to a downed partner says "HOLD X TO REVIVE"; holding Cross for 2.5 s
+  brings them back, and letting go starts over.
+- **"You are down"** in place of multiplayer's "press start" under a downed player's view, then "PLAYER 1 IS
+  REVIVING YOU" with the progress.
+- **Objective messages in co-op.** "Objective A: Completed / Failed" went to one player only (multiplayer gives each
+  player their own messages); every player sees them now, and the log lists them.
+- **Dam: don't jump without your partner.** Jumping off the dam while a partner is down fails the mission.
+
 ## 0.2.8
 
 - **Dam's ending in co-op, again.** The ending script checks "is Bond dead" every tick before it waits for Bond on

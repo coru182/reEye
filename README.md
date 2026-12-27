@@ -108,9 +108,9 @@ missions start in co-op (it reads "CO-OP MISSION"); press Triangle there, or on 
 co-op and one player. It's new and still being tested:
 
 - Guards go after whichever player is nearest.
-- A player who goes down stays down, their body on the floor and on the radar, until a partner stands next to them
-  for 2.5 seconds. The mission fails only
-  when everyone is down at the same time.
+- A player who goes down stays down, their body on the floor and on the radar, until a partner next to them holds
+  Cross for 2.5 seconds. The mission fails only when everyone is down at the same time (on the Dam, also when you
+  jump without a downed partner).
 - Players pass through each other, and there is no intro flyby.
 - Start opens the watch (objectives, options) for the player who presses it, full screen, and pauses everyone. That
   player uses it with their own controller (their own control style and options, too), and only they can close it.

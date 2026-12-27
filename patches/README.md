@@ -100,13 +100,18 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
 - **The level loads as in solo** (`setupLoadFiles`): objects and monitors don't respawn once destroyed (0x820D0B88,
   0x820D1A84; multiplayer sets PROPSTATE_RESPAWN), the mission's own weapons (0x820D14B8), the solo "don't load"
   mask (0x820D2A78) and the mission's ammo crates (0x820D2EB8).
-- **Options with no profile**: the on/off options are bits of the profile on the player's controller, getter(player)
+- **Each player's options**: the on/off options are bits of the profile on the player's controller, getter(player)
   0x820C2C28 (3, Look Up/Down: Upright), 0x820C2CC0 (4, auto-aim), 0x820C2DF0 (5), 0x820C2E88 (6, crosshair),
   0x820C2D58 (7), 0x820C2F20 (8), 0x820C2FB8 (9), 0x820C3050 (0x12), each with a setter(player, value) 0x58 bytes
-  on. Only the first controller has a profile, so for the other players the hooks keep the setters' values and
-  answer the getters' "no profile" return (getter + 0x44) with them, player 1's values (bits of the words at profile
-  + 0x298) until the player picks. The control style (profile halfword + 0x31C, bits 8-10; 0 with no profile) is
-  answered the same way at the getter 0x820EB880 and the setter 0x820EB840 for players 2 to 4.
+  on. For players 2 to 4 the hooks at the getters' and setters' entries answer and keep the value themselves
+  (another controller can resolve to a profile, player 1's or one with other options), player 1's values (bits of
+  the words at profile + 0x298) until the player picks. The watch menus run as player 1, so while a player's watch
+  is up the hooks take its calls as that player's. The control style (profile halfword + 0x31C, bits 8-10) is
+  answered the same way at the getter 0x820EB880 and the setter 0x820EB840. Values and changes are logged.
+- **Sound for every player** (0x820CABFC, 0x8214465C): each player's sound listener is numbered at player + 0x2150,
+  but the numbering counts the players of a multiplayer game, 1 in a solo mode, so in co-op the players shared
+  listener 0 and the last one written won. Each co-op player gets their own; a sound is heard from the nearest
+  listener. The listener count (0x821446C0) is logged.
 - **The sky** (0x821181DC): the frame's sky and fog setup reads the current player once (Dam's fog follows height);
   in co-op it reads player 1.
 - **No multiplayer pause menu** (0x8213C158, its tick, with the count in r26).
@@ -129,10 +134,16 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
 - **Mission scripts**: "if Bond is dead" (0x821359D8, the current player's `bonddead`) is true only when every
   player is down; "if Bond's y is below" (0x8213541C) compares the lowest live player. Dam's ending script
   checks the first every tick and leaves for good on it. "Bond in the room with pad" (0x82133120, each chr and pad
-  once) and "all objectives completed" (0x82135B7C, on change) are logged.
+  once) and "all objectives completed" (0x82135B7C, on change) are logged. On the Dam (stage 0x21) "all objectives
+  completed" is no while a player is down, so the bungee jump without them fails the mission.
+- **Objective messages for everyone** (0x820CC53C in `display_objective_status_text_on_status_change`):
+  `hudmsgBottomShow` gives each player of a multiplayer game their own messages, so "Objective A: Completed" went to
+  the player whose HUD noticed the change. In co-op it is shown to every player too, and logged.
 - **Down and back** (0x820BF668 in `mp_respawn_handler`, 0x820BFC3C, 0x820BFD2C): a dead player waits as in
-  multiplayer, but comes back only when a live partner has stood within 200 units of the body for 150 frames (in
-  place of multiplayer's button press), next to a partner. `g_isBondKIA` is cleared while a partner stands; the
+  multiplayer, but comes back only when a live partner within 200 units of the body has held Cross (A) for 150
+  frames (in place of multiplayer's button press; letting go starts over), next to a partner. Multiplayer's "press
+  start" under the dead player's view (0x8213D614, text 0xA022) says to wait for a partner, then the revive's
+  progress. `g_isBondKIA` is cleared while a partner stands; the
   solo death camera (then "mission failed") once nobody is. Messages go through `hudmsgBottomShow` (0x820B4260). The body doesn't fade out
   (0x820BFC24, `currentPlayerStartChrFade` to 1 in place of 0) and stays on the radar (0x820CBBE4).
 - **Players pass through each other** (0x820CDFA4, which replaces GoldenEye-Recomp's online-only hook there); guards

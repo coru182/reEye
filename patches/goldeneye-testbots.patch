@@ -1,0 +1,2402 @@
+diff -ruN a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -22,6 +22,7 @@
+     src/ge_username.cpp
+     src/ge_ce_patches.cpp
+     src/ge_coop.cpp
++    src/ge_bots.cpp
+ )
+ 
+ if(WIN32)
+diff -ruN a/ge_config.toml b/ge_config.toml
+--- a/ge_config.toml
++++ b/ge_config.toml
+@@ -46,6 +46,11 @@
+ # watch-volume save continuations (CE enters the save routine past its clamp)
+ 0x82184E18 = { name = "ge_cont_82184E18" }
+ 0x82184E48 = { name = "ge_cont_82184E48" }
++# the test bots (src/ge_bots.cpp): once a frame, before the pads are read
++[[midasm_hook]]
++address = 0x820AE270
++name = "ge_bots_frame"
++registers = []
+ [[midasm_hook]]
+ address = 0x82198C94
+ name = "ge_dbg_now"
+diff -ruN a/src/ge_botnav.h b/src/ge_botnav.h
+--- a/src/ge_botnav.h
++++ b/src/ge_botnav.h
+@@ -0,0 +1,415 @@
++// reEye: walking routes for the test bots (ge_bots.cpp).
++//
++// A level's floor is a mesh of "stan" (stand) tiles: polygons with 16-bit corners and, for each edge, a link to the
++// tile across it (0 = a wall or a drop). Guards use a sparser waypoint graph, which leaves out the vents, roofs and
++// open ground Bond can walk on, so the bots search the tiles themselves: A* over the linked tiles, then the funnel
++// algorithm pulls the route tight, keeping the player's radius away from corners that belong to walls.
++//
++// Coordinates are the tiles' own ("stan units" = world units * the level's scale). Only guest memory is read, no guest
++// code runs, so the same file is tested on a PC against the level data in default.xex.
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <cstdint>
++#include <cstring>
++#include <functional>
++#include <limits>
++#include <queue>
++#include <tuple>
++#include <unordered_map>
++#include <vector>
++
++namespace gebots {
++
++struct Vec {
++  float x = 0, y = 0, z = 0;
++};
++inline float Dist2D(const Vec& a, const Vec& b) { return std::hypot(a.x - b.x, a.z - b.z); }
++inline float Dist3D(const Vec& a, const Vec& b) {
++  return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
++}
++
++struct Tile {
++  uint32_t ga = 0;  // its guest address (a prop's ->stan)
++  uint8_t room = 0;
++  int n = 0;            // corners
++  Vec p[15];
++  int link[15];         // the tile across edge i (corner i to i + 1), -1 for none
++  bool wall_corner[15]; // the corner touches an edge with nothing across it
++  Vec mid;
++  bool steep = false;   // no area seen from above: a ladder, or the riser of a step
++};
++
++struct PathPoint {
++  Vec pos;
++  int tile = -1;       // the tile the player is entering
++  bool ladder = false; // reached by climbing
++};
++
++class Nav {
++ public:
++  std::vector<Tile> tiles;
++
++  // first: the first tile (stan file header, word 1); links count 8-byte units from 0x80 before it
++  bool Load(const uint8_t* b, uint32_t first) {
++    tiles.clear();
++    by_ga_.clear();
++    const uint32_t base = first - 0x80u;
++    std::vector<std::array<uint16_t, 15>> raw;
++    for (uint32_t ga = first; U32(b, ga) != 0 && tiles.size() < 20000;) {
++      Tile t;
++      t.ga = ga;
++      t.room = b[ga + 3];
++      t.n = b[ga + 6] >> 4;
++      if (t.n < 3) return false;
++      std::array<uint16_t, 15> links{};
++      for (int i = 0; i < t.n; ++i) {
++        const uint32_t q = ga + 8u + 8u * uint32_t(i);
++        t.p[i] = {float(S16(b, q)), float(S16(b, q + 2)), float(S16(b, q + 4))};
++        links[size_t(i)] = U16(b, q + 6);
++        t.mid.x += t.p[i].x / float(t.n), t.mid.y += t.p[i].y / float(t.n), t.mid.z += t.p[i].z / float(t.n);
++      }
++      by_ga_[ga] = int(tiles.size());
++      raw.push_back(links);
++      tiles.push_back(t);
++      ga += 8u + 8u * uint32_t(t.n);
++    }
++    for (size_t k = 0; k < tiles.size(); ++k) {
++      Tile& t = tiles[k];
++      float area = 0;
++      for (int i = 0; i < t.n; ++i) {
++        const Vec &a = t.p[i], &c = t.p[(i + 1) % t.n];
++        area += a.x * c.z - c.x * a.z;
++        const uint16_t l = raw[k][size_t(i)];
++        t.link[i] = (l >> 4) ? TileAt(base + uint32_t(l) * 8u) : -1;
++      }
++      t.steep = std::fabs(area) < 1.0f;
++    }
++    // corners on walls
++    std::unordered_map<uint64_t, bool> wall;
++    auto key = [](const Vec& v) {
++      return uint64_t(uint16_t(int16_t(v.x))) << 32 | uint64_t(uint16_t(int16_t(v.y))) << 16 | uint16_t(int16_t(v.z));
++    };
++    for (const Tile& t : tiles)
++      for (int i = 0; i < t.n; ++i)
++        if (t.link[i] < 0) wall[key(t.p[i])] = wall[key(t.p[(i + 1) % t.n])] = true;
++    for (Tile& t : tiles)
++      for (int i = 0; i < t.n; ++i) t.wall_corner[i] = wall.count(key(t.p[i])) != 0;
++    return !tiles.empty();
++  }
++
++  int TileAt(uint32_t ga) const {
++    auto it = by_ga_.find(ga);
++    return it == by_ga_.end() ? -1 : it->second;
++  }
++
++  static bool Inside(const Tile& t, float x, float z, float slack = 0.5f) {
++    if (t.steep) return false;
++    float sign = 0;
++    for (int i = 0; i < t.n; ++i) {
++      const Vec &a = t.p[i], &c = t.p[(i + 1) % t.n];
++      const float ex = c.x - a.x, ez = c.z - a.z, len = std::hypot(ex, ez);
++      if (len < 0.01f) continue;
++      const float d = (ex * (z - a.z) - ez * (x - a.x)) / len;
++      if (std::fabs(d) <= slack) continue;
++      if (sign == 0) sign = d;
++      else if ((sign < 0) != (d < 0)) return false;
++    }
++    return true;
++  }
++
++  // the floor's height in a tile (its plane, from its three widest-spread corners)
++  static float Height(const Tile& t, float x, float z) {
++    float best = 0;
++    int bi = -1;
++    for (int i = 1; i + 1 < t.n; ++i) {
++      const float a = std::fabs((t.p[i].x - t.p[0].x) * (t.p[i + 1].z - t.p[0].z) -
++                                (t.p[i + 1].x - t.p[0].x) * (t.p[i].z - t.p[0].z));
++      if (a > best) best = a, bi = i;
++    }
++    if (bi < 0) return t.mid.y;
++    const Vec &a = t.p[0], &b = t.p[bi], &c = t.p[bi + 1];
++    const float ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
++    const float ny = uz * vx - ux * vz;
++    if (std::fabs(ny) < 1e-3f) return t.mid.y;
++    const float nx = uy * vz - uz * vy, nz = ux * vy - uy * vx;
++    return a.y - (nx * (x - a.x) + nz * (z - a.z)) / ny;
++  }
++
++  // the closest point of a tile to (x, z), seen from above
++  static Vec Closest(const Tile& t, float x, float z) {
++    if (Inside(t, x, z, 0.f)) return {x, Height(t, x, z), z};
++    Vec best = t.p[0];
++    float bd = std::numeric_limits<float>::max();
++    for (int i = 0; i < t.n; ++i) {
++      const Vec &a = t.p[i], &c = t.p[(i + 1) % t.n];
++      const float ex = c.x - a.x, ez = c.z - a.z, l2 = ex * ex + ez * ez;
++      float u = l2 > 0 ? ((x - a.x) * ex + (z - a.z) * ez) / l2 : 0;
++      u = std::clamp(u, 0.f, 1.f);
++      const Vec q{a.x + ex * u, a.y + (c.y - a.y) * u, a.z + ez * u};
++      const float d = std::hypot(q.x - x, q.z - z);
++      if (d < bd) bd = d, best = q;
++    }
++    return best;
++  }
++
++  // Where to stand for something at `pos`: the tile whose floor is nearest under it. up / down: how far (stan units)
++  // the thing may be above / below that floor. allowed: tiles to consider (the ones that can be reached), or empty.
++  int Nearest(const Vec& pos, float up, float down, const std::vector<char>& allowed, Vec* at) const {
++    int best = -1;
++    float bs = std::numeric_limits<float>::max();
++    for (size_t k = 0; k < tiles.size(); ++k) {
++      if (!allowed.empty() && !allowed[k]) continue;
++      const Tile& t = tiles[k];
++      if (t.steep) continue;
++      const Vec q = Closest(t, pos.x, pos.z);
++      const float dy = pos.y - q.y, d = std::hypot(q.x - pos.x, q.z - pos.z);
++      float s = d + (dy > up ? (dy - up) * 4 : dy < -down ? (-down - dy) * 4 : std::fabs(dy) * 0.25f);
++      if (s < bs) {
++        bs = s, best = int(k);
++        if (at) *at = q;
++      }
++    }
++    return best;
++  }
++
++  // The tiles that can be walked to from `from` (blocked(tile) stops the walk).
++  std::vector<char> Reach(int from, const std::function<bool(int)>& blocked = {}) const {
++    std::vector<char> seen(tiles.size(), 0);
++    if (from < 0) return seen;
++    std::vector<int> todo{from};
++    seen[size_t(from)] = 1;
++    while (!todo.empty()) {
++      const int k = todo.back();
++      todo.pop_back();
++      const Tile& t = tiles[size_t(k)];
++      for (int i = 0; i < t.n; ++i) {
++        const int o = t.link[i];
++        if (o < 0 || seen[size_t(o)] || (blocked && blocked(o))) continue;
++        seen[size_t(o)] = 1;
++        todo.push_back(o);
++      }
++    }
++    return seen;
++  }
++
++  // The route from `a` (in tile ta) to `z` (in tile tz), radius r clear of wall corners. extra(tile) adds cost
++  // (stan units; >= 1e9 forbids it). Empty when there is none.
++  std::vector<PathPoint> Route(const Vec& a, int ta, const Vec& z, int tz, float r,
++                               const std::function<float(int)>& extra = {}) const {
++    std::vector<PathPoint> out;
++    if (ta < 0 || tz < 0) return out;
++    if (ta == tz) {
++      out.push_back({z, tz, false});
++      return out;
++    }
++    struct Node {
++      float g = std::numeric_limits<float>::max();
++      int from = -1, edge = -1;  // the tile before, and its edge
++      Vec at;
++      bool done = false;
++    };
++    std::vector<Node> nodes(tiles.size());
++    using Item = std::pair<float, int>;
++    std::priority_queue<Item, std::vector<Item>, std::greater<Item>> open;
++    nodes[size_t(ta)].g = 0;
++    nodes[size_t(ta)].at = a;
++    open.push({Dist2D(a, z), ta});
++    while (!open.empty()) {
++      const int k = open.top().second;
++      open.pop();
++      Node& nk = nodes[size_t(k)];
++      if (nk.done) continue;
++      nk.done = true;
++      if (k == tz) break;
++      const Tile& t = tiles[size_t(k)];
++      for (int i = 0; i < t.n; ++i) {
++        const int o = t.link[i];
++        if (o < 0 || nodes[size_t(o)].done) continue;
++        Vec l, rr;
++        Portal(t, i, r, &l, &rr);
++        // through the part of the edge nearest the straight line on to the goal
++        const Vec at = Toward(l, rr, nk.at, z);
++        float g = nk.g + Dist3D(nk.at, at);
++        const float w = Dist2D(t.p[i], t.p[(i + 1) % t.n]);
++        if (t.wall_corner[i] && t.wall_corner[(i + 1) % t.n] && w < 2 * r) g += (2 * r - w) * 20;  // a squeeze
++        if (tiles[size_t(o)].steep && Rise(tiles[size_t(o)]) > 3 * r) g += Rise(tiles[size_t(o)]) * 4;  // a ladder
++        if (extra) {
++          const float e = extra(o);
++          if (e >= 1e9f) continue;
++          g += e;
++        }
++        Node& no = nodes[size_t(o)];
++        if (g >= no.g) continue;
++        no.g = g, no.from = k, no.edge = i, no.at = at;
++        open.push({g + Dist3D(at, z), o});
++      }
++    }
++    if (!nodes[size_t(tz)].done) return out;
++    std::vector<int> chain;
++    for (int k = tz; k != ta; k = nodes[size_t(k)].from) chain.push_back(k);
++    std::reverse(chain.begin(), chain.end());
++    // the edges crossed; a tall steep tile (ladder) ends one funnel and starts the next
++    struct Gate {
++      Vec l, r;
++      int tile;
++    };
++    std::vector<Gate> gates;
++    Vec from = a;
++    int ladder_foot = -1;
++    for (size_t c = 0; c < chain.size(); ++c) {
++      const int k = chain[c];
++      const Node& nk = nodes[size_t(k)];
++      const Tile& prev = tiles[size_t(nk.from)];
++      Gate g;
++      Portal(prev, nk.edge, r, &g.l, &g.r);
++      g.tile = k;
++      const bool tall = tiles[size_t(k)].steep && Rise(tiles[size_t(k)]) > 3 * r;
++      if (tall && ladder_foot < 0) {
++        const Vec m = Mid(g.l, g.r);
++        Funnel(from, gates, m, k, &out);
++        gates.clear();
++        from = m;
++        ladder_foot = k;
++        continue;
++      }
++      if (ladder_foot >= 0 && !tall) {
++        const Vec m = Mid(g.l, g.r);
++        out.push_back({m, k, true});
++        gates.clear();
++        from = m;
++        ladder_foot = -1;
++        continue;
++      }
++      if (ladder_foot < 0) gates.push_back(g);
++    }
++    Funnel(from, gates, z, tz, &out);
++    return out;
++  }
++
++  static float Rise(const Tile& t) {
++    float lo = t.p[0].y, hi = lo;
++    for (int i = 1; i < t.n; ++i) lo = std::min(lo, t.p[i].y), hi = std::max(hi, t.p[i].y);
++    return hi - lo;
++  }
++
++  // Whether a straight walk from a (in tile ta) to z stays on the floor: the last tile, or -1 at a wall.
++  int Walk(const Vec& a, int ta, const Vec& z) const {
++    int k = ta, last = -1;
++    for (int step = 0; step < 400 && k >= 0; ++step) {
++      const Tile& t = tiles[size_t(k)];
++      if (Inside(t, z.x, z.z)) return k;
++      int next = -2;
++      float best = -1;
++      for (int i = 0; i < t.n; ++i) {
++        const Vec &p = t.p[i], &q = t.p[(i + 1) % t.n];
++        float u;
++        if (!Cross(a, z, p, q, &u)) continue;
++        if (t.link[i] == last && last >= 0) continue;
++        if (u > best) best = u, next = t.link[i];
++      }
++      if (next == -2) return -1;
++      last = k;
++      k = next;
++    }
++    return -1;
++  }
++
++ private:
++  std::unordered_map<uint32_t, int> by_ga_;
++
++  static uint16_t U16(const uint8_t* b, uint32_t a) { return uint16_t(b[a] << 8 | b[a + 1]); }
++  static int16_t S16(const uint8_t* b, uint32_t a) { return int16_t(U16(b, a)); }
++  static uint32_t U32(const uint8_t* b, uint32_t a) { return uint32_t(U16(b, a)) << 16 | U16(b, a + 2); }
++  static Vec Mid(const Vec& a, const Vec& b) { return {(a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2}; }
++
++  static bool Cross(const Vec& a, const Vec& z, const Vec& p, const Vec& q, float* u) {
++    const float rx = z.x - a.x, rz = z.z - a.z, sx = q.x - p.x, sz = q.z - p.z, d = rx * sz - rz * sx;
++    if (std::fabs(d) < 1e-6f) return false;
++    const float t = ((p.x - a.x) * sz - (p.z - a.z) * sx) / d, v = ((p.x - a.x) * rz - (p.z - a.z) * rx) / d;
++    if (t < -1e-4f || t > 1.0001f || v < -1e-3f || v > 1.001f) return false;
++    *u = t;
++    return true;
++  }
++
++  // edge i as the player's centre may cross it: ends on a wall's corner move in by r (to the middle if it is narrow)
++  static void Portal(const Tile& t, int i, float r, Vec* l, Vec* rr) {
++    const int j = (i + 1) % t.n;
++    Vec a = t.p[i], b = t.p[j];
++    const float len = Dist2D(a, b);
++    const float ia = t.wall_corner[i] ? r : 0, ib = t.wall_corner[j] ? r : 0;
++    if (len > 0.01f && ia + ib > 0) {
++      float ua = ia / len, ub = 1 - ib / len;
++      if (ua > ub) ua = ub = std::clamp(ia > 0 && ib > 0 ? 0.5f : ia > 0 ? 1.f : 0.f, 0.f, 1.f);
++      const Vec p = a, q = b;
++      a = {p.x + (q.x - p.x) * ua, p.y + (q.y - p.y) * ua, p.z + (q.z - p.z) * ua};
++      b = {p.x + (q.x - p.x) * ub, p.y + (q.y - p.y) * ub, p.z + (q.z - p.z) * ub};
++    }
++    *l = a, *rr = b;
++  }
++
++  static Vec Toward(const Vec& l, const Vec& r, const Vec& from, const Vec& to) {
++    float u;
++    if (Cross(from, to, l, r, &u)) {
++      const float len = Dist2D(l, r);
++      const Vec h{from.x + (to.x - from.x) * u, 0, from.z + (to.z - from.z) * u};
++      const float v = len > 0 ? std::clamp(Dist2D(l, h) / len, 0.f, 1.f) : 0;
++      return {l.x + (r.x - l.x) * v, l.y + (r.y - l.y) * v, l.z + (r.z - l.z) * v};
++    }
++    const float dl = Dist2D(from, l) + Dist2D(l, to), dr = Dist2D(from, r) + Dist2D(r, to);
++    return dl < dr ? l : r;
++  }
++
++  static float Area(const Vec& a, const Vec& b, const Vec& c) {
++    return (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
++  }
++
++  template <class G>
++  static void Funnel(const Vec& start, const std::vector<G>& gates, const Vec& end, int end_tile,
++                     std::vector<PathPoint>* out) {
++    // each gate's ends ordered so that `l` is on the left of the way through it
++    std::vector<G> g = gates;
++    g.push_back({end, end, end_tile});
++    Vec came = start;
++    for (auto& q : g) {
++      const Vec m = Mid(q.l, q.r);
++      if (Area(came, m, q.l) > Area(came, m, q.r)) std::swap(q.l, q.r);
++      came = m;
++    }
++    Vec apex = start, left = start, right = start;
++    size_t li = 0, ri = 0, i = 0;
++    bool fresh = true;
++    for (size_t guard = 0; i < g.size() && guard < 100000; ++guard) {
++      const Vec &l = g[i].l, &r = g[i].r;
++      if (fresh) {
++        left = l, right = r, li = ri = i, fresh = false, ++i;
++        continue;
++      }
++      if (Area(apex, right, r) <= 0) {
++        if (Same(apex, right) || Area(apex, left, r) > 0) {
++          right = r, ri = i;
++        } else {
++          out->push_back({left, g[li].tile, false});
++          apex = left, i = li + 1, fresh = true;
++          continue;
++        }
++      }
++      if (Area(apex, left, l) >= 0) {
++        if (Same(apex, left) || Area(apex, right, l) < 0) {
++          left = l, li = i;
++        } else {
++          out->push_back({right, g[ri].tile, false});
++          apex = right, i = ri + 1, fresh = true;
++          continue;
++        }
++      }
++      ++i;
++    }
++    if (out->empty() || !Same(out->back().pos, end)) out->push_back({end, end_tile, false});
++  }
++  static bool Same(const Vec& a, const Vec& b) { return Dist2D(a, b) < 0.05f; }
++};
++
++}  // namespace gebots
+diff -ruN a/src/ge_botplans.h b/src/ge_botplans.h
+--- a/src/ge_botplans.h
++++ b/src/ge_botplans.h
+@@ -0,0 +1,336 @@
++// reEye: what the test bots (ge_bots.cpp) do in each mission of the campaign.
++//
++// A plan is a list of steps in groups. Both bots work on the first group that has something left, each on a step of its
++// own (the nearest), so what can be done in any order shares a group and what must wait for it comes in a later one. A
++// step that belongs to an objective is skipped once that objective is settled or isn't in this difficulty.
++//
++// Where the numbers come from: the missions' setups in default.xex. `what` is an object's tag, a chr's number or a pad;
++// `bit` the objective bit the mission's own script sets when the step worked.
++#pragma once
++
++#include <cstdint>
++#include <string>
++#include <vector>
++
++namespace gebots {
++
++struct Step {
++  enum Kind : uint8_t {
++    kGo,       // stand at pad `what`
++    kUse,      // press Cross at object `what`
++    kGadget,   // use item `item` on object `what` (throw it on, or fire it at it)
++    kDestroy,  // shoot object `what`; with `item`, throw that at it
++    kGet,      // pick up object `what`, from the floor or from whoever carries it
++    kKill,     // chr `what`
++    kTalk,     // go to chr `what` and wait for `bit`
++    kWait,     // for `bit`, or for the objective
++    kVisit,    // go up to chr `what`
++    kSpot,     // straight to a spot on the floor: `what` = x << 16 | z, in the setup's units
++    kItem,     // use item `item` at pad `what` (-1 = anywhere): throw it, or work it
++    kUnlock,   // shoot every padlock and bolt there is
++  };
++  int group = 0;
++  int objective = -1;  // 0 = A
++  Kind kind = kGo;
++  int what = 0;
++  int item = 0;        // -1: with empty hands
++  uint32_t bit = 0;
++  int reach = 0;       // how near, in world units (0 = the kind's own)
++  int seconds = 150;   // then it is given up
++  int min_difficulty = 0;
++};
++
++struct Plan {
++  uint32_t stage;
++  const char* name;
++  std::vector<Step> steps;
++  std::vector<int> friends;  // chrs the bots don't shoot
++};
++
++inline std::string Describe(const Step& s) {
++  static constexpr const char* kNames[] = {"go to pad", "use object", "use gadget on object", "destroy object",
++                                           "get object", "kill chr", "talk to chr", "wait", "go up to chr",
++                                           "step on spot", "use item at pad", "take the locks off"};
++  std::string t = kNames[s.kind];
++  if (s.kind != Step::kWait && s.kind != Step::kUnlock) t += " " + std::to_string(s.what);
++  if (s.objective >= 0) t += std::string(" for objective ") + char('A' + s.objective);
++  return t;
++}
++
++inline const std::vector<Plan>& Plans() {
++  using S = Step;
++  static const std::vector<Plan> plans = {
++      {0x21, "Dam",
++       {{0, 0, S::kDestroy, 0},
++        {0, 0, S::kDestroy, 1},
++        {0, 0, S::kDestroy, 2},
++        {0, 0, S::kDestroy, 3},
++        {1, 1, S::kGadget, 5, 0x2f, 0x100, 190},
++        {2, 2, S::kUse, 6, 0, 0x400},
++        {3, 3, S::kGo, 0x14a, 0, 0, 0, 420}},
++       {}},
++      {0x22, "Facility",
++       {{0, 0, S::kGo, 0x56, 0, 0, 0, 420},
++        {1, 1, S::kTalk, 0x4f, 0, 0x200, 0, 60},
++        {2, -1, S::kGadget, 0x26, 0x26, 0, 0, 60, 1},
++        {3, 2, S::kTalk, 0x43, 0, 0x100, 0, 90},
++        {4, 3, S::kDestroy, 1},
++        {4, 3, S::kDestroy, 2},
++        {4, 3, S::kDestroy, 3},
++        {4, 3, S::kDestroy, 4},
++        {4, 3, S::kDestroy, 5},
++        {4, 3, S::kDestroy, 6},
++        {4, 3, S::kDestroy, 7},
++        {4, 3, S::kDestroy, 8},
++        {4, 3, S::kDestroy, 9},
++        {4, 3, S::kDestroy, 0xa},
++        {5, 4, S::kGo, 0x135, 0, 0x8000, 0, 420}},
++       {}},
++      {0x23, "Runway",
++       {{0, 0, S::kGet, 2},
++        {1, 1, S::kDestroy, 0},
++        {1, 1, S::kDestroy, 4},
++        {1, 1, S::kDestroy, 5},
++        {1, 2, S::kDestroy, 1},
++        {2, 3, S::kUse, 3, 0, 0x800}},
++       {}},
++      {0x24, "Surface 1",
++       {{0, 1, S::kGet, 0},
++        {0, 2, S::kGet, 2},
++        {1, 0, S::kUse, 1, 0, 0x100},
++        {2, 3, S::kGo, 0x2e, 0, 0x8000, 20, 420}},
++       {}},
++      {0x09, "Bunker 1",
++       {{0, 0, S::kDestroy, 0},
++        {0, 0, S::kDestroy, 1},
++        {0, 0, S::kDestroy, 2},
++        {0, 0, S::kDestroy, 3},
++        {1, 4, S::kGadget, 5, 0x28, 0, 350, 120},
++        {2, 2, S::kTalk, 0x19, 0, 0x100},
++        {3, 3, S::kGadget, 6, 0x37, 0x400},
++        {3, 1, S::kGet, 4},
++        {4, 1, S::kItem, -1, 0x2e},
++        {5, 1, S::kItem, -1, 0x3d},
++        {6, -1, S::kGo, 0x64, 0, 0, 0, 420}},
++       {}},
++      {0x14, "Silo",
++       {{0, 3, S::kGet, 2},
++        {0, 3, S::kGet, 3},
++        {1, 0, S::kItem, 4, 0x22},
++        {2, 3, S::kGet, 4},
++        {3, 0, S::kItem, 0xc, 0x22},
++        {4, 3, S::kGet, 5},
++        {5, 0, S::kItem, 0x58, 0x22},
++        {6, 1, S::kGadget, 0, 0x28, 0, 500},
++        {6, 2, S::kGet, 1},
++        {7, 0, S::kItem, 0x5f, 0x22},
++        {8, 4, S::kGo, 0xe8, 0, 0x8000, 0, 420}},
++       {}},
++      {0x1A, "Frigate",
++       {{0, 3, S::kGadget, 0, 0x2f, 0x4000},
++        {0, 1, S::kGadget, 1, 0x27, 0x10000},
++        {0, 2, S::kGadget, 2, 0x27, 0x20000},
++        {0, 0, S::kVisit, 0x2c},
++        {0, 0, S::kVisit, 0x2d},
++        {0, 0, S::kVisit, 0x30},
++        {0, 0, S::kVisit, 0x31},
++        {0, 0, S::kVisit, 0x34},
++        {0, 0, S::kVisit, 0x35},
++        {1, 0, S::kWait, 0, 0, 0, 0, 60},
++        {2, -1, S::kGo, 0x99, 0, 0, 0, 420}},
++       {}},
++      {0x2B, "Surface 2",
++       {{0, 0, S::kDestroy, 3},
++        {0, 0, S::kDestroy, 4},
++        {0, 0, S::kDestroy, 6},
++        {0, 0, S::kDestroy, 8},
++        {0, 1, S::kDestroy, 0},
++        {0, 1, S::kDestroy, 1},
++        {1, 2, S::kGadget, 9, 0x1d, 0x100, 330},
++        {2, 3, S::kGo, 3, 0, 0, 0, 420},
++        {3, -1, S::kGo, 9, 0, 0, 0, 420}},
++       {}},
++      {0x1B, "Bunker 2",
++       {{0, 0, S::kGet, 0},
++        {0, 0, S::kGet, 1},
++        {0, 1, S::kGet, 2},
++        {0, 3, S::kGet, 0x22},
++        {0, 2, S::kDestroy, 0x1c},
++        {0, 2, S::kDestroy, 0x1d},
++        {0, 2, S::kDestroy, 0x1e},
++        {0, 2, S::kDestroy, 0x1f},
++        {0, 2, S::kDestroy, 0x20},
++        {0, 2, S::kDestroy, 0x21},
++        {1, 0, S::kWait, 0, 0, 0, 0, 10},
++        {2, 4, S::kTalk, 0, 0, 0x800, 0, 60},
++        {3, 4, S::kGo, 0x33, 0, 0, 0, 420}},
++       {}},
++      {0x16, "Statue",
++       {{0, 0, S::kTalk, 1, -1, 0x100},
++        {1, 1, S::kGo, 0x3b, -1, 0x400, 60, 420},
++        {2, 2, S::kGo, 0x18, 0, 0x200, 0, 240},
++        {3, 3, S::kTalk, 0, 0, 0x800, 0, 90},
++        {4, 4, S::kGet, 1},
++        {5, -1, S::kGo, 0x16, 0, 0, 0, 420}},
++       {}},
++      {0x18, "Archives",
++       {{0, -1, S::kGet, 0, 0, 0, 0, 40},
++        {1, 0, S::kGo, 0x98, 0, 0, 0, 420},
++        {2, 2, S::kTalk, 1, -1, 0x800, 0, 180},
++        {3, 2, S::kGet, 2},
++        {4, 1, S::kTalk, 0, 0, 0x100},
++        {5, 3, S::kGo, 0xd0, 0, 0, 0, 420}},
++       {}},
++      {0x1D, "Streets",
++       {{0, 0, S::kTalk, 0x1f, -1, 0x20000},
++        {1, 1, S::kGo, 0xf8, 0, 0, 0, 420}},
++       {}},
++      {0x1E, "Depot",
++       {{0, 1, S::kDestroy, 1},
++        {0, 1, S::kDestroy, 2},
++        {0, 1, S::kDestroy, 3},
++        {0, 2, S::kGet, 0},
++        {1, 0, S::kDestroy, 0xa},
++        {1, 0, S::kDestroy, 0xb},
++        {1, 0, S::kDestroy, 0xc},
++        {1, 0, S::kDestroy, 0xd},
++        {1, 0, S::kDestroy, 0xe},
++        {1, 0, S::kDestroy, 0xf},
++        {1, 0, S::kDestroy, 0x10},
++        {1, 0, S::kDestroy, 0x11},
++        {1, 0, S::kDestroy, 0x12},
++        {1, 0, S::kDestroy, 0x13},
++        {1, 0, S::kDestroy, 0x14},
++        {1, 0, S::kDestroy, 0x15},
++        {1, 0, S::kDestroy, 0x16},
++        {1, 0, S::kDestroy, 0x17},
++        {1, 0, S::kDestroy, 0x18},
++        {1, 0, S::kDestroy, 0x19},
++        {1, 0, S::kDestroy, 0x1a},
++        {1, 3, S::kGet, 5},
++        {2, 4, S::kGo, 0x10f, 0, 0, 0, 420}},
++       {}},
++      {0x19, "Train",
++       {{0, 0, S::kDestroy, 8},
++        {0, 0, S::kDestroy, 9},
++        {0, 0, S::kDestroy, 0xa},
++        {0, 0, S::kDestroy, 0xb},
++        {0, 0, S::kDestroy, 0xc},
++        {0, 0, S::kDestroy, 0xd},
++        {1, -1, S::kGo, 0x5e, 0, 0, 0, 420},
++        {2, -1, S::kKill, 0x47},
++        {3, -1, S::kUnlock, 0, 0, 0, 0, 120},
++        {3, 3, S::kWait, 0, 0, 0x20000, 0, 100},
++        {4, 4, S::kGo, 0x62, 0, 0x100000, 0, 60},
++        {5, 1, S::kGo, 0xcb, 0, 0, 0, 420}},
++       {}},
++      {0x25, "Jungle",
++       {{0, 0, S::kDestroy, 0},
++        {0, 0, S::kDestroy, 1},
++        {0, 0, S::kDestroy, 2},
++        {0, 0, S::kDestroy, 9},
++        {1, 1, S::kKill, 0, 0, 0x100},
++        {2, 0, S::kDestroy, 0xa},
++        {2, 0, S::kDestroy, 0xb},
++        {2, 0, S::kDestroy, 0xc},
++        {2, 2, S::kDestroy, 0x14},
++        {2, 2, S::kDestroy, 0x15},
++        {2, 2, S::kDestroy, 0x16},
++        {2, 2, S::kDestroy, 0x17},
++        {2, 2, S::kDestroy, 0x18},
++        {2, 2, S::kDestroy, 0x19},
++        {2, 2, S::kDestroy, 0x1a},
++        {2, 2, S::kDestroy, 0x1b},
++        {2, 2, S::kDestroy, 0x1c},
++        {3, 3, S::kGo, 0x1d4, 0, 0, 0, 420}},
++       {}},
++      {0x17, "Control",
++       {{0, -1, S::kDestroy, 2, 0, 0, 0, 90},
++        {0, -1, S::kDestroy, 3, 0, 0, 0, 90},
++        {0, -1, S::kDestroy, 4, 0, 0, 0, 90},
++        {0, -1, S::kKill, 0x1c, 0, 0, 0, 90},
++        {0, -1, S::kKill, 0x1d, 0, 0, 0, 90},
++        {0, -1, S::kKill, 0x1e, 0, 0, 0, 90},
++        {0, -1, S::kKill, 0x1f, 0, 0, 0, 90},
++        {1, 0, S::kTalk, 0, 0, 0x400, 0, 120},
++        {2, -1, S::kGo, 0xd6, 0, 0x100000, 0, 60},
++        {3, 0, S::kTalk, 0, 0, 0x800, 0, 120},
++        {4, 2, S::kDestroy, 0x15},
++        {4, 2, S::kDestroy, 0x16},
++        {4, 2, S::kDestroy, 0x17},
++        {4, 2, S::kDestroy, 0x18},
++        {4, 2, S::kDestroy, 0x19},
++        {4, 2, S::kDestroy, 0x1a},
++        {4, 1, S::kTalk, 0, 0, 0x4000, 0, 240},
++        {5, 0, S::kWait, 0, 0, 0x1000, 0, 120},
++        {6, -1, S::kGo, 0xa8, 0, 0, 0, 420}},
++       {}},
++      {0x27, "Caverns",
++       {{0, 0, S::kDestroy, 0},
++        {0, 0, S::kDestroy, 1},
++        {0, 0, S::kDestroy, 2},
++        {0, 0, S::kDestroy, 3},
++        {1, 1, S::kDestroy, 4},
++        {1, 1, S::kDestroy, 5},
++        {1, 1, S::kDestroy, 6},
++        {1, 1, S::kDestroy, 7},
++        {2, 3, S::kUse, 0xb, 0, 0x400000, 0, 200},
++        {3, 2, S::kDestroy, 8},
++        {4, 4, S::kGo, 0x171, 0, 0, 0, 420}},
++       {}},
++      {0x29, "Cradle",
++       {{0, 0, S::kDestroy, 0},
++        {1, 1, S::kKill, 0, 0, 0x100, 0, 400}},
++       {}},
++      {0x1C, "Aztec",
++       {{0, 0, S::kGadget, 0x13, 0x32, 0x1000, 0, 300},
++        {1, 1, S::kUse, 0xb, 0, 0, 0, 60},
++        {2, 1, S::kGadget, 0xf, 0x49, 0x2000, 0, 240},
++        {3, 1, S::kUse, 0xb, 0, 0x8000}},
++       {}},
++      {0x20, "Egypt",
++       {{0, -1, S::kGo, 0x97, 0, 0, 430, 120},
++        {1, -1, S::kSpot, 0x11a0237, 0, 0, 0, 30},
++        {2, -1, S::kSpot, 0x1490237, 0, 0, 0, 30},
++        {3, -1, S::kSpot, 0x1780237, 0, 0, 0, 30},
++        {4, -1, S::kSpot, 0x1780267, 0, 0, 0, 30},
++        {5, -1, S::kSpot, 0x1780299, 0, 0, 0, 30},
++        {6, -1, S::kSpot, 0x17802c5, 0, 0, 0, 30},
++        {7, -1, S::kSpot, 0x1a702c5, 0, 0, 0, 30},
++        {8, -1, S::kSpot, 0x1d402c5, 0, 0, 0, 30},
++        {9, -1, S::kSpot, 0x1d40299, 0, 0, 0, 30},
++        {10, -1, S::kSpot, 0x2050299, 0, 0, 0, 30},
++        {11, -1, S::kSpot, 0x2050267, 0, 0, 0, 30},
++        {12, -1, S::kSpot, 0x2330267, 0, 0, 0, 30},
++        {13, -1, S::kSpot, 0x2650267, 0, 0, 0, 30},
++        {14, -1, S::kSpot, 0x265029a, 0, 0, 0, 30},
++        {15, -1, S::kWait, 0, 0, 0, 0, 6},
++        {16, 0, S::kGet, 4},
++        {17, 0, S::kGet, 5},
++        {18, 1, S::kKill, 0x14, 0, 0x400},
++        {19, 1, S::kKill, 0x15, 0, 0x800},
++        {20, 1, S::kKill, 0x16, 0, 0x4000},
++        {21, -1, S::kGo, 0x58, 0, 0, 0, 420}},
++       {}},
++  };
++  return plans;
++}
++
++inline const Plan* FindPlan(uint32_t stage) {
++  for (const Plan& p : Plans())
++    if (p.stage == stage) return &p;
++  return nullptr;
++}
++
++// the campaign, in order
++constexpr int kMissions = 20;
++constexpr uint32_t kCampaign[kMissions] = {0x21, 0x22, 0x23, 0x24, 0x09, 0x14, 0x1A, 0x2B, 0x1B, 0x16,
++                                           0x18, 0x1D, 0x1E, 0x19, 0x25, 0x17, 0x27, 0x29, 0x1C, 0x20};
++inline uint32_t MissionStage(int i) { return i >= 0 && i < kMissions ? kCampaign[i] : 0x5Au; }
++inline int MissionIndex(uint32_t stage) {
++  for (int i = 0; i < kMissions; ++i)
++    if (kCampaign[i] == stage) return i;
++  return -1;
++}
++
++}  // namespace gebots
+diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
+--- a/src/ge_bots.cpp
++++ b/src/ge_bots.cpp
+@@ -0,0 +1,1591 @@
++// reEye: test bots. Two bots play the campaign on their own, as players 1 and 2, so bugs can be watched for instead of
++// played for. They walk (ge_botnav.h), open doors, shoot, pick up and use what each mission needs (ge_botplans.h) and
++// go on with the next mission. Off until ge_bots says so, or both sticks are clicked for a second.
++//
++// The bots play through the controllers: a virtual pad per bot, merged with the real ones, so the game and the co-op
++// mod see a player pressing buttons and player 2 needs no second controller. Only the view is written directly (the
++// sticks can't aim exactly), at a hand's speed. What a bot could not do by playing it does by force, and says so in
++// log.txt: every "reEye bots: FORCED" line is something to look at, either the bot's mistake or the game's bug.
++//
++// One hook: 0x820AE270 in the frame tick, before the game polls the controllers (0x8209FEE0).
++// Guest functions called: set_cur_player 0x820C9B40, stanTestLineUnobstructed 0x82112020, objFindByTagId 0x820CBF58,
++// get_status_of_objective 0x820CC0D0, equip 0x820A0CF8, open a door 0x820DE8C0, use an object or door 0x820D3878..,
++// damage an object 0x820E3598, floor height 0x820B2588, hudmsgBottomShow 0x820B4260.
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <cstdio>
++#include <cstring>
++#include <memory>
++#include <set>
++#include <string>
++#include <vector>
++
++#include "ge_botnav.h"
++#include "ge_botplans.h"
++#include "ge_init.h"
++#include <rex/cvar.h>
++#include <rex/hook.h>
++#include <rex/input/input_driver.h>
++#include <rex/input/input_system.h>
++#include <rex/logging.h>
++#include <rex/runtime.h>
++#include <rex/system/kernel_state.h>
++#include <rex/system/xmemory.h>
++#include <rex/system/xthread.h>
++
++REXCVAR_DEFINE_INT32(ge_bots, 0, "Test bots", "Bots play the campaign: 0 off, 1 players 1 and 2, 2 only player 2");
++REXCVAR_DEFINE_INT32(ge_bots_stage, -1, "Test bots",
++                     "Start this mission by itself when the game opens (1 Dam to 20 Egypt), -1 no");
++REXCVAR_DEFINE_INT32(
++    ge_bots_difficulty, -1, "Test bots",
++    "Difficulty for the missions the bots start (0 Agent, 1 Secret Agent, 2 00 Agent), -1 as selected");
++REXCVAR_DEFINE_BOOL(ge_bots_campaign, true, "Test bots", "After a mission the bots start the next one");
++REXCVAR_DEFINE_BOOL(ge_bots_immortal, true, "Test bots", "The bots don't die or run out of ammo");
++
++namespace {
++using gebots::Nav;
++using gebots::PathPoint;
++using gebots::Step;
++using gebots::Vec;
++using rex::X_RESULT;
++using rex::X_STATUS;
++
++constexpr uint32_t kPlayers = 0x82F1FA98u;       // g_playerPointers[4]
++constexpr uint32_t kCurPlayerNum = 0x82F1FC70u;  // player_num
++constexpr uint32_t kStageNum = 0x82423E00u;      // the current stage
++constexpr uint32_t kNextStage = 0x82423DFCu;     // the stage to load at the next frame (bossSetLoadedStage)
++constexpr uint32_t kStageTitle = 0x5A;
++constexpr uint32_t kDifficulty = 0x82F1E724u;
++constexpr uint32_t kWatchLaser = 0x17;           // the item
++constexpr uint32_t kGlobalTimer = 0x82F1E718u;    // frames since the stage started
++constexpr uint32_t kControlsLocked = 0x82F1E70Cu;
++constexpr uint32_t kMainPad = 0x8272B3D8u;
++constexpr uint32_t kGameMode = 0x8272B36Cu;       // 2 = multiplayer
++constexpr uint32_t kSetup = 0x82F303A0u;          // g_CurrentSetup: propdefs +0xC, pads +0x18, boundpads +0x1C
++constexpr uint32_t kStanBase = 0x82F6531Cu;       // the level's first floor tile - 0x80
++constexpr uint32_t kLevelScale = 0x82857F40u;     // floor tile units per world unit
++constexpr uint32_t kObjectives = 0x82F1FC94u;     // the objectives' records, 10 pointers
++constexpr uint32_t kObjectiveBits = 0x83062BC4u;  // the bits the mission's scripts set and test
++constexpr uint32_t kChrSlots = 0x830612F4u, kChrCount = 0x830612F8u, kChrSize = 0x2A4u;
++constexpr uint32_t kKilled = 0x82F60FD4u;         // g_isBondKIA
++
++// player
++constexpr uint32_t kProp = 0x1ACu, kDead = 0x1E0u, kHealth = 0x1E4u, kWatch = 0x2E8u, kTheta = 0x254u, kVerta = 0x264u;
++constexpr uint32_t kHand = 0x928u, kAmmo = 0x11E4u, kAmmoEnd = 0x125Cu, kInventory = 0x1288u, kEyeHeight = 0x203Cu;
++// prop, obj, door, chr
++constexpr uint32_t kPos = 0x0Cu, kStan = 0x18u;
++constexpr uint32_t kObjProp = 0x10u, kObjFlags = 0x08u, kObjPos = 0x58u, kObjRuntime = 0x64u, kActivated = 0x4000u,
++                   kCannotActivate = 0x02000000u;
++constexpr uint32_t kDoorMax = 0x84u, kDoorKeys = 0x9Cu, kDoorOpen = 0xB4u, kDoorState = 0xBCu;
++constexpr uint32_t kChrAct = 0x07u, kChrBody = 0x0Fu, kChrProp = 0x18u, kChrModel = 0x1Cu, kChrGuns = 0x160u;
++
++constexpr float kRadius = 32.f;   // the player's, with a little to spare
++constexpr float kPi = 3.14159265f;
++
++inline uint8_t* membase() { return rex::system::kernel_state()->memory()->virtual_membase(); }
++inline uint32_t LD32(const uint8_t* b, uint32_t a) {
++  uint32_t v;
++  std::memcpy(&v, b + a, 4);
++  return __builtin_bswap32(v);
++}
++inline void ST32(uint8_t* b, uint32_t a, uint32_t v) {
++  v = __builtin_bswap32(v);
++  std::memcpy(b + a, &v, 4);
++}
++inline int16_t LDS16(const uint8_t* b, uint32_t a) { return int16_t(b[a] << 8 | b[a + 1]); }
++inline float LDF(const uint8_t* b, uint32_t a) {
++  const uint32_t v = LD32(b, a);
++  float f;
++  std::memcpy(&f, &v, 4);
++  return f;
++}
++inline void STF(uint8_t* b, uint32_t a, float f) {
++  uint32_t v;
++  std::memcpy(&v, &f, 4);
++  ST32(b, a, v);
++}
++inline Vec LDV(const uint8_t* b, uint32_t a) { return {LDF(b, a), LDF(b, a + 4), LDF(b, a + 8)}; }
++
++// ---------------------------------------------------------------------------------------------------------------------
++// the virtual pads
++
++struct Pad {
++  bool on = false;
++  float lx = 0, ly = 0;  // -1 to 1
++  bool fire = false, aim = false;
++  uint16_t buttons = 0;
++};
++Pad g_pads[4];
++bool g_real_only = false;  // the bots ask what the real controllers do
++uint32_t g_packet = 0;
++
++class BotDriver final : public rex::input::InputDriver {
++ public:
++  BotDriver() : InputDriver(nullptr, 0) {}
++  X_STATUS Setup() override { return X_STATUS_SUCCESS; }
++  X_RESULT GetCapabilities(uint32_t port, uint32_t, rex::input::X_INPUT_CAPABILITIES* caps) override {
++    if (port > 3 || !g_pads[port].on || g_real_only) return X_ERROR_DEVICE_NOT_CONNECTED;
++    if (caps) {
++      std::memset(caps, 0, sizeof(*caps));
++      caps->type = 1;
++      caps->sub_type = 1;
++      caps->gamepad.buttons = 0xF3FF;
++      caps->gamepad.left_trigger = caps->gamepad.right_trigger = 0xFF;
++    }
++    return X_ERROR_SUCCESS;
++  }
++  X_RESULT GetState(uint32_t port, rex::input::X_INPUT_STATE* st) override {
++    if (port > 3 || !g_pads[port].on || g_real_only) return X_ERROR_DEVICE_NOT_CONNECTED;
++    if (st) {
++      const Pad& p = g_pads[port];
++      std::memset(st, 0, sizeof(*st));
++      st->packet_number = g_packet;
++      st->gamepad.buttons = p.buttons;
++      st->gamepad.right_trigger = p.fire ? 255 : 0;
++      st->gamepad.left_trigger = p.aim ? 255 : 0;
++      st->gamepad.thumb_lx = int16_t(std::clamp(p.lx, -1.f, 1.f) * 32767.f);
++      st->gamepad.thumb_ly = int16_t(std::clamp(p.ly, -1.f, 1.f) * 32767.f);
++    }
++    return X_ERROR_SUCCESS;
++  }
++  X_RESULT SetState(uint32_t port, rex::input::X_INPUT_VIBRATION*) override {
++    return port < 4 && g_pads[port].on ? X_ERROR_SUCCESS : X_ERROR_DEVICE_NOT_CONNECTED;
++  }
++  X_RESULT GetKeystroke(uint32_t port, uint32_t, rex::input::X_INPUT_KEYSTROKE*) override {
++    return port < 4 && g_pads[port].on ? X_ERROR_EMPTY : X_ERROR_DEVICE_NOT_CONNECTED;
++  }
++};
++
++rex::input::InputSystem* Input() {
++  auto* ks = rex::system::kernel_state();
++  return ks && ks->emulator() ? static_cast<rex::input::InputSystem*>(ks->emulator()->input_system()) : nullptr;
++}
++
++// what a real controller does now
++bool RealPad(uint32_t port, rex::input::X_INPUT_STATE* st) {
++  auto* is = Input();
++  if (!is) return false;
++  g_real_only = true;
++  const bool on = is->GetState(port, st) == X_ERROR_SUCCESS;
++  g_real_only = false;
++  return on;
++}
++
++// ---------------------------------------------------------------------------------------------------------------------
++// the game's own functions
++
++PPCContext* Ctx() {
++  auto* t = rex::runtime::ThreadState::Get();
++  return t ? t->context() : nullptr;
++}
++
++// calls fn(r3, r4, r5, r6, r7) and gives back r3
++template <typename F>
++uint32_t Call(F fn, uint32_t r3 = 0, uint32_t r4 = 0, uint32_t r5 = 0, uint32_t r6 = 0, uint32_t r7 = 0) {
++  PPCContext* ctx = Ctx();
++  if (!ctx) return 0;
++  const PPCContext saved = *ctx;
++  ctx->r3.s64 = int32_t(r3), ctx->r4.s64 = int32_t(r4), ctx->r5.s64 = int32_t(r5), ctx->r6.s64 = int32_t(r6),
++  ctx->r7.s64 = int32_t(r7);
++  fn(*ctx, membase());
++  const uint32_t r = ctx->r3.u32;
++  *ctx = saved;
++  return r;
++}
++
++// Whether a straight line along the floor from (a, tile) to z is free: of walls, and of what `kinds` (CDTYPE) lists.
++// height: above the floor; below 0, things of any height count, as they do for the player's own steps.
++constexpr uint32_t kCdObjs = 1, kCdDoors = 2, kCdChrs = 8, kCdGlass = 0x10, kCdOpaque = 0x100;
++bool LineClear(uint8_t* b, const Vec& a, uint32_t stan, const Vec& z, uint32_t kinds, float height,
++               uint32_t* end_stan = nullptr) {
++  PPCContext* ctx = Ctx();
++  if (!ctx || !stan) return false;
++  const PPCContext saved = *ctx;
++  ctx->r1.u32 -= 0x100;  // room for the tile pointer above the callee's frame
++  const uint32_t at = ctx->r1.u32 + 0xC0;
++  ST32(b, ctx->r1.u32, saved.r1.u32);
++  ST32(b, at, stan);
++  ctx->r3.u64 = at;
++  ctx->r8.u64 = kinds;
++  ctx->f1.f64 = a.x, ctx->f2.f64 = a.z, ctx->f3.f64 = z.x, ctx->f4.f64 = z.z;
++  ctx->f5.f64 = height < 0 ? 0 : height, ctx->f6.f64 = height < 0 ? 1 : height;  // (top below bottom: any height)
++  ctx->f7.f64 = 0, ctx->f8.f64 = 1;
++  sub_82112020(*ctx, b);
++  const bool clear = ctx->r3.u32 != 0;
++  if (end_stan) *end_stan = LD32(b, at);
++  *ctx = saved;
++  return clear;
++}
++
++float FloorHeight(uint8_t* b, uint32_t stan, float x, float z) {
++  PPCContext* ctx = Ctx();
++  if (!ctx || !stan) return 0;
++  const PPCContext saved = *ctx;
++  ctx->r3.u64 = stan;
++  ctx->f1.f64 = x, ctx->f2.f64 = z;
++  sub_820B2588(*ctx, b);
++  const float h = float(ctx->f1.f64);
++  *ctx = saved;
++  return h;
++}
++
++void DamageObj(uint8_t* b, uint32_t obj, float damage) {
++  PPCContext* ctx = Ctx();
++  if (!ctx) return;
++  const PPCContext saved = *ctx;
++  ctx->r3.u64 = obj, ctx->r5.u64 = obj + kObjPos, ctx->r6.u64 = 0x1D, ctx->r7.s64 = -1;
++  ctx->f1.f64 = damage;
++  sub_820E3598(*ctx, b);
++  *ctx = saved;
++}
++
++// a rifle bullet in the chest, as the scripts' "hit this chr" does (0x82128FA8)
++void HitChr(uint8_t* b, uint32_t chr) {
++  PPCContext* ctx = Ctx();
++  if (!ctx) return;
++  const PPCContext saved = *ctx;
++  ctx->r1.u32 -= 0x100;
++  const uint32_t from = ctx->r1.u32 + 0xC0;  // the shot's direction, none
++  ST32(b, ctx->r1.u32, saved.r1.u32);
++  for (uint32_t i = 0; i < 3; ++i) STF(b, from + 4 * i, 0);
++  ctx->r3.u64 = chr, ctx->r4.u64 = 0xF, ctx->r5.u64 = from, ctx->r6.u64 = 0x10, ctx->r7.u64 = 0;
++  sub_82128FA8(*ctx, b);
++  *ctx = saved;
++}
++
++uint32_t Player(const uint8_t* b, int i) { return LD32(b, kPlayers + 4u * uint32_t(i)); }
++bool Alive(const uint8_t* b, uint32_t p) { return p && !LD32(b, p + kDead) && LD32(b, p + kProp); }
++
++// a message on player i's screen; the game copies it
++void Tell(uint8_t* b, int i, const char* text) {
++  static uint32_t buffer = 0;
++  auto* mem = rex::system::kernel_state()->memory();
++  if (!buffer) buffer = mem->SystemHeapAlloc(256);
++  if (!buffer || !Player(b, i)) return;
++  uint8_t* out = mem->TranslateVirtual<uint8_t*>(buffer);
++  size_t n = 0;
++  for (; text[n] && n < 126; ++n) out[2 * n] = 0, out[2 * n + 1] = uint8_t(text[n]);
++  out[2 * n] = out[2 * n + 1] = 0;
++  const uint32_t cur = LD32(b, kCurPlayerNum);
++  Call(sub_820C9B40, uint32_t(i));
++  Call(sub_820B4260, buffer);
++  Call(sub_820C9B40, cur);
++}
++
++// ---------------------------------------------------------------------------------------------------------------------
++// the mission
++
++struct Mission {
++  uint32_t stage = kStageTitle;
++  const gebots::Plan* plan = nullptr;
++  Nav nav;
++  float scale = 1;               // floor tile units per world unit
++  std::vector<uint32_t> doors;   // the doors' records
++  std::vector<uint32_t> keys;    // the keys' records
++  std::set<uint32_t> tried_keys;
++  std::vector<std::pair<uint32_t, uint32_t>> switches;  // an object to use, and the door it opens
++  uint32_t bits = 0;  // kObjectiveBits seen so far
++  std::vector<std::pair<uint32_t, uint32_t>> locks;     // a padlock to shoot, and the door it holds
++  std::vector<float> extra;      // cost added to tiles where a bot got stuck
++  std::vector<uint8_t> done;     // each step of the plan: 0 to do, 1 done, 2 given up
++  std::vector<int> owner;        // the bot on it, -1 none
++  uint32_t started = 0;
++  int forced = 0;                // what was done by force
++  int status[10] = {};           // each objective, as last logged
++  bool over = false;
++};
++Mission g_m;
++
++struct Bot {
++  bool on = false;
++  uint32_t port = 0;
++  int human = 0;                 // frames left of a person holding this controller
++  int step = -1;
++  uint32_t step_frames = 0;      // spent on it
++  uint32_t act_frames = 0;       // spent in place, doing it
++  int act_stage = 0;
++  int spray = 0;        // frames of shots that missed it: where the next ones go
++  float hit = 0;        // how damaged the thing it shoots at was
++  float range = 0;               // how near to go before shooting
++  std::vector<PathPoint> path;   // in floor tile units
++  size_t at = 0;                 // the point it walks to
++  Vec stand;                     // where the way ends: the floor nearest the goal
++  Vec goal;                      // the path's end, in world units
++  int goal_tile = -1;
++  bool have_goal = false;
++  int replan = 0;                // frames until it plans again
++  float rest = 1e9f;             // the shortest way left so far, to rest_goal
++  Vec rest_goal;
++  uint32_t detour = 0;           // when it last looked for another way
++  int still = 0;                 // frames without getting on
++  float dodge = 0;               // angle added to the way, while > 0 dodge_frames
++  int dodge_frames = 0;
++  uint32_t door = 0;             // the door it opens
++  int door_frames = 0;
++  uint32_t key = 0;              // the key it goes to get
++  int key_frames = 0;
++  uint32_t lever = 0;            // the switch it goes to use, and the door it opens
++  uint32_t lever_door = 0;
++  int lever_frames = 0;
++  uint32_t lever_last = 0;       // when it last went to one
++  uint32_t lock = 0;             // the padlock it shoots
++  int lock_frames = 0;
++  uint32_t last_door = 0;        // the same, kept when it is out of the way for a moment
++  int door_total = 0;            // frames spent at it in all
++  int door_lost = 0;             // frames since `door` was last in the way
++  int locked = 0;                // frames the game has held the controls
++  Vec around;                    // where it last looked for a way round something, and how often
++  int around_tries = 0;
++  Vec anchor;                    // where it has been for `anchored` frames
++  int anchored = 0;
++  bool down = false;             // dead or waiting for the other one's help
++  uint32_t foe = 0;              // the chr it shoots
++  int foe_frames = 0, foe_unseen = 0;
++  float foe_damage = 0;
++  uint32_t spared = 0;           // a chr its shots don't reach, until spared_until
++  uint32_t spared_until = 0;
++  int press = 0;                 // frame counter for button presses
++};
++Bot g_bots[2];
++uint32_t g_frame = 2000;
++int g_mode = -1;         // ge_bots, then what both sticks choose (not saved)
++int g_wait = 0;          // frames until the next stage is started
++int g_next = -1;         // which (index into the campaign)
++int g_combo = 0;         // frames both sticks are held in
++
++Vec ToWorld(const Vec& v) { return {v.x / g_m.scale, v.y / g_m.scale, v.z / g_m.scale}; }
++Vec ToTile(const Vec& v) { return {v.x * g_m.scale, v.y * g_m.scale, v.z * g_m.scale}; }
++
++float Turn(float a) {  // to -180..180
++  while (a > 180) a -= 360;
++  while (a < -180) a += 360;
++  return a;
++}
++float YawTo(const Vec& a, const Vec& z) { return std::atan2(-(z.x - a.x), z.z - a.z) * 180.f / kPi; }
++
++// a pad's place in the world (ids from 10000 are the bound pads)
++bool PadPos(const uint8_t* b, int pad, Vec* out) {
++  const uint32_t base = LD32(b, kSetup + (pad >= 10000 ? 0x1Cu : 0x18u));
++  if (!base) return false;
++  *out = LDV(b, base + (pad >= 10000 ? 0x44u * uint32_t(pad - 10000) : 0x2Cu * uint32_t(pad)));
++  return true;
++}
++
++uint32_t Tagged(int tag) { return Call(sub_820CBF58, uint32_t(tag)); }
++uint32_t FindChr(const uint8_t* b, int id) {
++  const uint32_t slots = LD32(b, kChrSlots), n = LD32(b, kChrCount);
++  for (uint32_t i = 0; slots && i < n && i < 200; ++i) {
++    const uint32_t c = slots + i * kChrSize;
++    if (LD32(b, c + kChrModel) && LD32(b, c + kChrProp) && LDS16(b, c) == id) return c;
++  }
++  return 0;
++}
++bool ChrDown(const uint8_t* b, uint32_t c) { return b[c + kChrAct] == 4 || b[c + kChrAct] == 5; }
++
++// the propdefs of a setup, by type: how many words each takes (XBLA's)
++int DefWords(int type) {
++  switch (type) {
++    case 1: return 0x3F;   case 2: return 2;      case 3: return 0x20;  case 4: return 0x21;  case 5: return 0x20;
++    case 6: return 0x3B;   case 7: return 0x21;   case 8: return 0x23;  case 9: return 7;     case 10: return 0x40;
++    case 11: return 0x95;  case 12: return 0x20;  case 13: return 0x36; case 14: return 3;    case 17: return 0x20;
++    case 18: return 3;     case 19: return 4;     case 20: return 0x2D; case 21: return 0x22; case 22: return 4;
++    case 23: return 4;     case 25: case 26: case 27: case 28: case 29: return 2;             case 30: return 4;
++    case 32: return 4;     case 33: return 5;     case 35: return 4;    case 36: return 0x20; case 37: return 10;
++    case 38: return 4;     case 39: return 0x3B;  case 40: return 0x2D; case 42: return 0x20; case 43: return 0x20;
++    case 44: return 5;     case 45: return 0x38;  case 46: return 7;    case 47: return 0x25; case 48: return 0;
++    default: return 1;
++  }
++}
++
++void LoadMission(uint8_t* b, uint32_t stage) {
++  g_m = Mission{};
++  g_m.stage = stage;
++  g_m.started = g_frame;
++  g_m.scale = LDF(b, kLevelScale);
++  g_m.plan = gebots::FindPlan(stage);
++  const uint32_t stan = LD32(b, kStanBase);
++  if (!stan || !g_m.nav.Load(b, stan + 0x80u)) {
++    REXKRNL_WARN("reEye bots: stage {:#x} has no floor to walk on", stage);
++    g_m.plan = nullptr;
++    return;
++  }
++  g_m.extra.assign(g_m.nav.tiles.size(), 0.f);
++  std::vector<uint32_t> defs;
++  for (uint32_t d = LD32(b, kSetup + 0xC), n = 0; d && n < 3000; ++n) {
++    defs.push_back(d);
++    const int type = b[d + 3];
++    const int words = DefWords(type);
++    if (words == 0) break;
++    if (type == 1) g_m.doors.push_back(d);
++    if (type == 4) g_m.keys.push_back(d);
++    d += 4u * uint32_t(words);
++  }
++  // a switch (19) or a padlock (38) names its object and its door by their place in the list, counted from its own
++  for (size_t i = 0; i < defs.size(); ++i) {
++    const int type = b[defs[i] + 3];
++    if (type != 19 && type != 38) continue;
++    auto def = [&](uint32_t v) {
++      const int64_t k = int64_t(i) + int32_t(v);
++      return v >= 0x1000000u && v < 0xF0000000u ? v : k >= 0 && k < int64_t(defs.size()) ? defs[size_t(k)] : 0u;
++    };
++    uint32_t thing = def(LD32(b, defs[i] + 4)), door = def(LD32(b, defs[i] + 8));
++    if (type == 19) thing = thing ? LD32(b, thing + 8) : 0, door = door ? LD32(b, door + 8) : 0;  // (kept as props)
++    if (type == 38) std::swap(thing, door);  // a padlock: the door comes first
++    if (thing && door && b[door + 3] == 1) (type == 38 ? g_m.locks : g_m.switches).push_back({thing, door});
++  }
++  REXKRNL_INFO("reEye bots: {} doors opened by a switch, {} with a padlock", g_m.switches.size(), g_m.locks.size());
++  const size_t steps = g_m.plan ? g_m.plan->steps.size() : 0;
++  g_m.done.assign(steps, 0);
++  g_m.owner.assign(steps, -1);
++  for (Bot& bot : g_bots) {
++    Bot fresh;
++    fresh.on = bot.on, fresh.port = bot.port;
++    bot = fresh;
++  }
++  REXKRNL_INFO("reEye bots: mission {} (stage {:#x}, difficulty {}), {} floor tiles, {} doors, {} steps",
++               g_m.plan ? g_m.plan->name : "?", stage, LD32(b, kDifficulty), g_m.nav.tiles.size(), g_m.doors.size(),
++               steps);
++}
++
++// ---------------------------------------------------------------------------------------------------------------------
++// the plan's steps
++
++// who has the thing: 0 nobody (it lies in the level), 1 a player, 2 a chr
++int Holder(const uint8_t* b, uint32_t obj) {
++  const uint32_t prop = obj ? LD32(b, obj + kObjProp) : 0;
++  if (!prop) return 1;  // used up or taken off the level
++  for (uint32_t up = LD32(b, prop + 0x20), n = 0; up && n < 4; up = LD32(b, up + 0x20), ++n) {
++    if (b[up] == 3) return 2;
++    if (b[up] == 6) return 1;
++  }
++  return 0;
++}
++
++int ObjectiveStatus(uint8_t* b, int i) {  // 0 to do, 1 done, 2 failed, 3 not in this difficulty
++  const uint32_t rec = LD32(b, kObjectives + 4u * uint32_t(i));
++  if (!rec) return 3;
++  if (b[rec + 0xF] > LD32(b, kDifficulty)) return 3;
++  return int(Call(sub_820CC0D0, uint32_t(i)));
++}
++
++bool Locked(const uint8_t* b, uint32_t lock) { return LD32(b, lock + kObjProp) && !(b[lock + 2] & 0x80); }
++
++// whether the step needs nothing more (its objective is settled, or what it does has happened)
++bool StepDone(uint8_t* b, const Step& s) {
++  if (s.objective >= 0 && s.objective < 10 && ObjectiveStatus(b, s.objective) != 0) return true;
++  if (s.min_difficulty > int(LD32(b, kDifficulty))) return true;
++  if (s.bit) return (LD32(b, kObjectiveBits) & s.bit) != 0;
++  switch (s.kind) {
++    case Step::kDestroy: {
++      const uint32_t obj = Tagged(s.what);
++      return !obj || !LD32(b, obj + kObjProp) || (b[obj + 2] & 0x80);
++    }
++    case Step::kGet:
++      return Holder(b, Tagged(s.what)) == 1;
++    case Step::kUnlock:
++      return std::none_of(g_m.locks.begin(), g_m.locks.end(), [&](const auto& l) { return Locked(b, l.first); });
++    case Step::kKill: {
++      const uint32_t c = FindChr(b, s.what);
++      return !c || ChrDown(b, c);
++    }
++    default: return false;
++  }
++}
++
++void LogObjectives(uint8_t* b) {
++  if (const uint32_t bits = LD32(b, kObjectiveBits); bits & ~g_m.bits) {
++    REXKRNL_INFO("reEye bots: the scripts set flag {:#x} ({:#x})", bits & ~g_m.bits, bits);
++    g_m.bits |= bits;
++  }
++  for (int i = 0; i < 10; ++i) {
++    if (!LD32(b, kObjectives + 4u * uint32_t(i))) continue;
++    const int st = ObjectiveStatus(b, i);
++    if (st == g_m.status[i] || st == 3) continue;
++    g_m.status[i] = st;
++    REXKRNL_INFO("reEye bots: objective {} {} ({:.0f} s)", char('A' + i),
++                 st == 1 ? "complete" : st == 2 ? "FAILED" : "incomplete again", (g_frame - g_m.started) / 60.f);
++  }
++}
++
++// Picks what bot n does next: a step of the first unfinished group that the other bot is not on, the nearest first.
++void ChooseStep(uint8_t* b, int n) {
++  Bot& bot = g_bots[n];
++  const auto& steps = g_m.plan->steps;
++  if (bot.step >= 0 && !g_m.done[size_t(bot.step)]) return;
++  bot.step = -1;
++  int group = -1;
++  float best = 1e30f;
++  const Vec pos = LDV(b, LD32(b, Player(b, n) + kProp) + kPos);
++  for (size_t k = 0; k < steps.size(); ++k) {
++    if (g_m.done[k]) continue;
++    if (StepDone(b, steps[k])) {
++      g_m.done[k] = 1;
++      continue;
++    }
++    if (group < 0) group = steps[k].group;
++    if (steps[k].group != group) break;
++    if (g_m.owner[k] >= 0 && g_m.owner[k] != n) continue;
++    if (steps[k].kind == Step::kItem && steps[k].what < 0 && k > 0 && g_m.owner[k - 1] == 1 - n)
++      continue;  // the one who has the thing
++    if (steps[k].kind == Step::kSpot && k > 0 && steps[k - 1].kind == Step::kSpot && g_m.owner[k - 1] != n) continue;
++    Vec at = pos;
++    uint32_t obj = 0;
++    if ((steps[k].kind == Step::kGo || steps[k].kind == Step::kItem) && steps[k].what >= 0)
++      PadPos(b, steps[k].what, &at);
++    else if (steps[k].kind != Step::kGo && steps[k].kind != Step::kItem && steps[k].kind != Step::kKill &&
++             steps[k].kind != Step::kTalk && steps[k].kind != Step::kVisit && steps[k].kind != Step::kWait &&
++             (obj = Tagged(steps[k].what)) != 0)
++      at = LDV(b, obj + kObjPos);
++    const float d = Dist3D(at, pos);
++    if (d < best) best = d, bot.step = int(k);
++  }
++  if (bot.step < 0) return;
++  g_m.owner[size_t(bot.step)] = n;
++  bot.step_frames = bot.act_frames = bot.spray = 0;
++  bot.act_stage = 0;
++  bot.range = 1500;
++  bot.have_goal = false;
++  bot.path.clear();
++  REXKRNL_INFO("reEye bots: player {}: {} ({:.0f} s)", n + 1, gebots::Describe(steps[size_t(bot.step)]),
++               (g_frame - g_m.started) / 60.f);
++}
++
++void FinishStep(int n, bool given_up) {
++  Bot& bot = g_bots[n];
++  if (bot.step < 0) return;
++  g_m.done[size_t(bot.step)] = given_up ? 2 : 1;
++  if (given_up) {
++    REXKRNL_WARN("reEye bots: player {} GAVE UP: {} (after {} s)", n + 1,
++                 gebots::Describe(g_m.plan->steps[size_t(bot.step)]), bot.step_frames / 60);
++  }
++  bot.step = -1;
++}
++
++void Forced(int n, const std::string& what) {
++  ++g_m.forced;
++  REXKRNL_WARN("reEye bots: FORCED: player {}: {}", n + 1, what);
++}
++
++// ---------------------------------------------------------------------------------------------------------------------
++// guns
++
++// the best gun the player carries (0 none)
++uint32_t BestGun(const uint8_t* b, uint32_t p) {
++  static constexpr uint8_t kBest[] = {19, 14, 13, 12, 8, 10, 11, 9, 22, 16, 15, 7, 18, 20, 21, 6, 5, 4, 17};
++  const uint32_t first = LD32(b, p + kInventory);
++  size_t best = sizeof(kBest);
++  uint32_t it = first;
++  for (int n = 0; it && n < 200; ++n) {
++    const uint32_t type = LD32(b, it), item = LD32(b, it + 4);
++    if (type == 1 || type == 3) {
++      for (size_t k = 0; k < best; ++k)
++        if (kBest[k] == item) best = k;
++    }
++    it = LD32(b, it + 0xC);
++    if (it == first) break;
++  }
++  return best < sizeof(kBest) ? kBest[best] : 0;
++}
++
++bool Holds(uint8_t* b, uint32_t p, uint32_t item) { return LD32(b, p + kHand) == item; }
++
++// puts an item in the right hand (the left one empty); true once it is there
++bool Equip(uint8_t* b, Bot& bot, uint32_t p, uint32_t item) {
++  if (Holds(b, p, item)) return true;
++  if (bot.press % 45 == 0) {
++    Call(sub_820A0CF8, 0, item);
++    Call(sub_820A0CF8, 1, 0);
++  }
++  return false;
++}
++
++// people the bots don't shoot, by body: 6 Boris, 8 and 9 Trevelyan, 10 Valentin, 16 and 79 Natalya, 19 Mishkin,
++// 20 the Frigate's hostages, 26 to 35 scientists and civilians; and whoever the plan says
++bool Friend(const uint8_t* b, uint32_t c) {
++  const int body = b[c + kChrBody];
++  if (body == 6 || (body >= 8 && body <= 10) || body == 16 || body == 19 || body == 20 || (body >= 26 && body <= 35) ||
++      body == 79)
++    return true;
++  if (g_m.plan)
++    for (int id : g_m.plan->friends)
++      if (LDS16(b, c) == id) return true;
++  return false;
++}
++
++// The people to save get armor (less than no damage), or a stray shot ends the mission's objective.
++void KeepFriends(uint8_t* b) {
++  const uint32_t slots = LD32(b, kChrSlots), n = LD32(b, kChrCount);
++  for (uint32_t i = 0; slots && i < n && i < 200; ++i) {
++    const uint32_t c = slots + i * kChrSize;
++    if (!LD32(b, c + kChrModel) || !LD32(b, c + kChrProp) || ChrDown(b, c) || !Friend(b, c)) continue;
++    bool target = false;
++    if (g_m.plan)
++      for (const Step& s : g_m.plan->steps) target = target || (s.kind == Step::kKill && s.what == LDS16(b, c));
++    if (c == g_bots[0].foe || c == g_bots[1].foe) {  // has what they need: a fair fight
++      if (LDF(b, c + 0xFC) < 0) STF(b, c + 0xFC, 0);
++      continue;
++    }
++    if (!target && LDF(b, c + 0xFC) > -40) STF(b, c + 0xFC, -80);
++  }
++}
++
++bool Visible(uint8_t* b, uint32_t prop, uint32_t target_prop, float height) {
++  uint32_t end = 0;
++  return LineClear(b, LDV(b, prop + kPos), LD32(b, prop + kStan), LDV(b, target_prop + kPos),
++                   kCdObjs | kCdDoors | kCdGlass | kCdOpaque, height, &end) &&
++         end == LD32(b, target_prop + kStan);
++}
++
++// the first chr the plan still wants dead: before the others, and in the head
++bool Wanted(const uint8_t* b, uint32_t c) {
++  for (size_t k = 0; g_m.plan && k < g_m.done.size(); ++k)
++    if (const Step& s = g_m.plan->steps[k]; !g_m.done[k] && s.kind == Step::kKill) return LDS16(b, c) == s.what;
++  return false;
++}
++
++void ChooseFoe(uint8_t* b, Bot& bot, uint32_t prop) {
++  const Vec pos = LDV(b, prop + kPos);
++  if (bot.foe) {
++    const bool gone = !LD32(b, bot.foe + kChrModel) || !LD32(b, bot.foe + kChrProp) || ChrDown(b, bot.foe);
++    if (!gone && g_frame % 8 != 0) return;
++    if (!gone && Visible(b, prop, LD32(b, bot.foe + kChrProp), 150)) return;
++    if (!gone && ++bot.foe_unseen < 4) return;
++    bot.foe = 0;
++  }
++  if (g_frame % 8 != 0) return;
++  const uint32_t slots = LD32(b, kChrSlots), n = LD32(b, kChrCount);
++  std::vector<std::pair<float, uint32_t>> near;
++  for (uint32_t i = 0; slots && i < n && i < 200; ++i) {
++    const uint32_t c = slots + i * kChrSize, cp = LD32(b, c + kChrProp);
++    if (!LD32(b, c + kChrModel) || !cp || b[cp] != 3 || ChrDown(b, c) || Friend(b, c)) continue;
++    if (c == bot.spared && g_frame < bot.spared_until) continue;
++    if (!LD32(b, c + kChrGuns) && !LD32(b, c + kChrGuns + 4)) continue;
++    const Vec at = LDV(b, cp + kPos);
++    const float d = Dist2D(at, pos);
++    if (d < 2500 && std::fabs(at.y - pos.y) < 700) near.push_back({Wanted(b, c) ? d - 5000 : d, c});
++  }
++  std::sort(near.begin(), near.end());
++  for (size_t k = 0; k < near.size() && k < 4; ++k) {
++    if (!Visible(b, prop, LD32(b, near[k].second + kChrProp), 150)) continue;
++    bot.foe = near[k].second;
++    bot.foe_frames = bot.foe_unseen = 0;
++    bot.foe_damage = LDF(b, bot.foe + 0xFC);
++    return;
++  }
++}
++
++// ---------------------------------------------------------------------------------------------------------------------
++// walking
++
++int TileOf(const uint8_t* b, uint32_t prop) { return g_m.nav.TileAt(LD32(b, prop + kStan)); }
++
++// puts a player somewhere (what mp_respawn_handler 0x820BF568 does with a spawn pad)
++void Teleport(uint8_t* b, uint32_t p, const Vec& to, uint32_t stan) {
++  const float floor = FloorHeight(b, stan, to.x, to.z);
++  const Vec eye{to.x, floor + LDF(b, p + kEyeHeight), to.z};
++  const uint32_t prop = LD32(b, p + kProp);
++  STF(b, p + 0x174, floor), STF(b, p + 0x178, floor), STF(b, p + 0x170, floor * LDF(b, 0x82003C38u));
++  ST32(b, p + 0x5B0, stan), ST32(b, p + 0x600, stan), ST32(b, prop + kStan, stan);
++  auto put = [&](uint32_t a, float k) { STF(b, a, eye.x * k), STF(b, a + 4, eye.y * k), STF(b, a + 8, eye.z * k); };
++  put(p + 0x5B4, 1), put(p + 0x5DC, 1), put(p + 0x5CC, 1), put(p + 0x530, 1), put(prop + kPos, 1);
++  put(p + 0x4E0, LDF(b, 0x82003CFCu));
++}
++
++uint32_t g_hint = 0;  // the tile under what the bot goes to, when known
++void Hint(const uint8_t* b, uint32_t prop) { g_hint = prop ? LD32(b, prop + kStan) : 0; }
++
++void HintPad(const uint8_t* b, int pad) {
++  const uint32_t stan = pad < 10000 ? LD32(b, LD32(b, kSetup + 0x18u) + 0x2Cu * uint32_t(pad) + 0x28u) : 0;
++  g_hint = stan >= 0x82000000u && stan < 0x84000000u ? stan : 0;
++}
++
++// plans the way to a place; reach: how far from the floor it may be
++void Plan(uint8_t* b, int n, const Vec& goal) {
++  Bot& bot = g_bots[n];
++  const uint32_t prop = LD32(b, Player(b, n) + kProp);
++  const int from = TileOf(b, prop);
++  bot.replan = 150;
++  bot.goal = goal;
++  bot.have_goal = true;
++  bot.path.clear();
++  bot.at = 0;
++  if (from < 0) return;
++  const std::vector<char> reach = g_m.nav.Reach(from);
++  Vec stand;
++  // the floor the thing itself stands on, or the nearest there is
++  const int own = g_hint ? g_m.nav.TileAt(g_hint) : -1;
++  if (own >= 0 && reach[size_t(own)] && !g_m.nav.tiles[size_t(own)].steep) {
++    const Vec at = ToTile(goal);
++    stand = gebots::Nav::Closest(g_m.nav.tiles[size_t(own)], at.x, at.z);
++    bot.goal_tile = own;
++  } else {
++    bot.goal_tile = g_m.nav.Nearest(ToTile(goal), 250 * g_m.scale, 60 * g_m.scale, reach, &stand);
++  }
++  bot.stand = ToWorld(stand);
++  bot.path = g_m.nav.Route(ToTile(LDV(b, prop + kPos)), from, stand, bot.goal_tile, kRadius * g_m.scale,
++                           [](int t) { return g_m.extra[size_t(t)]; });
++}
++
++// the key flags the players carry between them (the co-op mod lets any player's key open a door for all)
++uint32_t HeldKeys(const uint8_t* b) {
++  uint32_t keys = 0;
++  for (uint32_t k : g_m.keys)
++    if (LD32(b, k + kObjProp) && Holder(b, k) == 1) keys |= LD32(b, k + 0x80);
++  return keys;
++}
++
++// doors that move together: a ring of links
++bool SameDoor(const uint8_t* b, uint32_t a, uint32_t d) {
++  uint32_t k = a;
++  for (int n = 0; k && n < 8; ++n) {
++    if (k == d) return true;
++    k = LD32(b, k + 0xC8);
++    if (k == a) break;
++  }
++  return false;
++}
++
++bool DoorShut(const uint8_t* b, uint32_t d) {
++  const uint8_t state = b[d + kDoorState];
++  return state != 3 && LDF(b, d + kDoorOpen) <= LDF(b, d + kDoorMax) * 0.6f;
++}
++
++// a closed door in the way to `to`
++uint32_t DoorAhead(const uint8_t* b, const Vec& pos, const Vec& to) {
++  const float len = std::max(Dist2D(pos, to), 1.f), dx = (to.x - pos.x) / len, dz = (to.z - pos.z) / len;
++  uint32_t best = 0;
++  float bd = 320;
++  for (uint32_t d : g_m.doors) {
++    const uint32_t prop = LD32(b, d + kObjProp);
++    if (!prop || LDF(b, d + kDoorMax) <= 0) continue;
++    if (!DoorShut(b, d)) continue;
++    const Vec at = LDV(b, prop + kPos);
++    if (std::fabs(at.y - pos.y) > 220) continue;
++    const float along = (at.x - pos.x) * dx + (at.z - pos.z) * dz;
++    const float side = std::fabs((at.x - pos.x) * dz - (at.z - pos.z) * dx);
++    if (along < -30 || along > std::min(len + 120, 320.f) || side > 110) continue;
++    if (along < bd) bd = along, best = d;
++  }
++  return best;
++}
++
++// A way round the things the floor doesn't know about (desks, crates, trucks): a search on a small grid, with the
++// game's own line test. It puts the points it finds in front of the bot's way.
++bool Around(uint8_t* b, int n, const Vec& pos, uint32_t stan, Vec to) {
++  constexpr int kHalf = 24, kSide = kHalf * 2 + 1;
++  constexpr float kCell = 42;
++  constexpr uint32_t kKinds = kCdObjs | kCdGlass | kCdChrs;
++  Bot& bot = g_bots[n];
++  const float far = Dist2D(pos, to);
++  if (far > 900) to = {pos.x + (to.x - pos.x) * 900 / far, pos.y, pos.z + (to.z - pos.z) * 900 / far};
++  struct Cell {
++    float g = 1e9f;
++    int from = -1;
++    uint32_t stan = 0;
++    int8_t room = -1;  // is there room for a body here?
++    bool done = false;
++  };
++  std::vector<Cell> cells(size_t(kSide) * kSide);
++  auto at = [&](int k) {
++    return Vec{pos.x + float(k % kSide - kHalf) * kCell, pos.y, pos.z + float(k / kSide - kHalf) * kCell};
++  };
++  std::priority_queue<std::pair<float, int>, std::vector<std::pair<float, int>>, std::greater<>> open;
++  const int first = kHalf * kSide + kHalf;
++  cells[size_t(first)].g = 0, cells[size_t(first)].stan = stan, cells[size_t(first)].room = 1;
++  open.push({Dist2D(pos, to), first});
++  int best = -1, tests = 0;
++  float best_left = Dist2D(pos, to) - 60;
++  while (!open.empty() && tests < 9000) {
++    const int k = open.top().second;
++    open.pop();
++    Cell& c = cells[size_t(k)];
++    if (c.done) continue;
++    c.done = true;
++    const Vec here = at(k);
++    const float left = Dist2D(here, to);
++    if (left < best_left) best_left = left, best = k;
++    if (left < 50) break;
++    for (int d = 0; d < 9; ++d) {
++      const int dx = d % 3 - 1, dz = d / 3 - 1, x = k % kSide + dx, z = k / kSide + dz;
++      if ((!dx && !dz) || x < 0 || z < 0 || x >= kSide || z >= kSide) continue;
++      const int o = z * kSide + x;
++      Cell& e = cells[size_t(o)];
++      const float g = c.g + kCell * (dx && dz ? 1.414f : 1.f);
++      if (e.done || e.room == 0 || g >= e.g) continue;
++      uint32_t end = 0;
++      ++tests;
++      if (!LineClear(b, here, c.stan, at(o), kKinds, -1, &end)) continue;
++      if (e.room < 0) {
++        e.room = 1;
++        const Vec m = at(o);
++        for (int s = 0; s < 4 && e.room; ++s, ++tests)
++          e.room = LineClear(b, m, end,
++                             {m.x + (s == 0   ? 24
++                                     : s == 1 ? -24
++                                              : 0),
++                              m.y,
++                              m.z + (s == 2   ? 24
++                                     : s == 3 ? -24
++                                              : 0)},
++                             kKinds & ~kCdChrs, -1);
++        if (!e.room) continue;
++      }
++      e.g = g, e.from = k, e.stan = end;
++      open.push({g + Dist2D(at(o), to), o});
++    }
++  }
++  if (best < 0 || (best_left > 60 && best_left > Dist2D(pos, to) - 150)) return false;
++  std::vector<PathPoint> way;
++  for (int k = best; k >= 0 && k != first; k = cells[size_t(k)].from)
++    way.push_back({ToTile(at(k)), g_m.nav.TileAt(cells[size_t(k)].stan), false});
++  std::reverse(way.begin(), way.end());
++  bot.path.erase(bot.path.begin(), bot.path.begin() + long(std::min(bot.at, bot.path.size())));
++  if (best_left < 60 && far <= 900 && bot.path.size() > 1) bot.path.erase(bot.path.begin());
++  bot.path.insert(bot.path.begin(), way.begin(), way.end());
++  bot.at = 0;
++  bot.replan = 60 + int(way.size()) * 20;
++  bot.rest = 1e9f;
++  return true;
++}
++
++struct Way {
++  bool move = false;
++  float yaw = 0;      // the direction to walk
++  bool look = false;  // and a direction to look that matters more than the way
++  float look_yaw = 0, look_pitch = 0;
++  bool use = false;   // press Cross
++  bool slow = false;  // small steps
++};
++
++// Is it a door that stops a body on the first steps from `from` to `to`? (One beside the way doesn't matter.)
++bool DoorStops(uint8_t* b, const Vec& from, uint32_t stan, const Vec& to) {
++  const float len = std::max(Dist2D(from, to), 1.f), k = std::min(len + 40, 330.f) / len;
++  const float dx = (to.x - from.x) * k, dz = (to.z - from.z) * k;
++  for (float side : {0.f, 24.f, -24.f}) {
++    const Vec a{from.x + (to.z - from.z) / len * side, from.y, from.z - (to.x - from.x) / len * side};
++    uint32_t at = stan;
++    if (side != 0 && !LineClear(b, from, stan, a, 0, -1, &at)) continue;
++    if (!LineClear(b, a, at, {a.x + dx, a.y, a.z + dz}, kCdDoors, -1) &&
++        LineClear(b, a, at, {a.x + dx * 0.9f, a.y, a.z + dz * 0.9f}, 0, -1))
++      return true;
++  }
++  return false;
++}
++
++// a direction away from `from` with room for a step
++bool StepBack(uint8_t* b, const Vec& pos, uint32_t stan, const Vec& from, float* yaw) {
++  for (float turn : {0.f, 40.f, -40.f, 80.f, -80.f, 115.f, -115.f}) {
++    const float away = YawTo(from, pos) + turn, a = away * kPi / 180;
++    if (!LineClear(b, pos, stan, {pos.x - std::sin(a) * 70, pos.y, pos.z + std::cos(a) * 70},
++                   kCdObjs | kCdDoors | kCdGlass, -1))
++      continue;
++    *yaw = away;
++    return true;
++  }
++  return false;
++}
++
++// Can a body walk straight from `from` to `to`?
++bool Broad(uint8_t* b, const Vec& from, uint32_t stan, const Vec& to) {
++  constexpr uint32_t kKinds = kCdObjs | kCdDoors | kCdGlass;
++  const float len = std::max(Dist2D(from, to), 1.f);
++  const float x = (to.z - from.z) / len * 26, z = (to.x - from.x) / len * 26;
++  if (!LineClear(b, from, stan, to, kKinds, -1)) return false;
++  for (float side : {1.f, -1.f}) {
++    const Vec a{from.x + x * side, from.y, from.z - z * side};
++    uint32_t at = stan;
++    if (!LineClear(b, from, stan, a, kKinds, -1, &at)) continue;  // it walks along something on that side
++    if (!LineClear(b, a, at, {to.x + x * side, to.y, to.z - z * side}, kKinds, -1)) return false;
++  }
++  return true;
++}
++
++// One frame of walking to `goal` (world units). True when there (within `reach`).
++bool WalkTo(uint8_t* b, int n, const Vec& goal, float reach, Way* way) {
++  Bot& bot = g_bots[n];
++  const uint32_t p = Player(b, n), prop = LD32(b, p + kProp);
++  const Vec pos = LDV(b, prop + kPos);
++  if (Dist2D(pos, goal) < reach && std::fabs(pos.y - goal.y) < 300 &&
++      LineClear(b, pos, LD32(b, prop + kStan), goal, kCdDoors | kCdGlass, 150)) {
++    bot.have_goal = false;
++    bot.still = 0;
++    return true;
++  }
++  if (!bot.have_goal || Dist3D(goal, bot.goal) > 80 || --bot.replan <= 0) Plan(b, n, goal);
++  if (bot.path.empty()) {
++    if (bot.step_frames % 300 == 299)
++      REXKRNL_WARN("reEye bots: player {} has no way from tile {}", n + 1, TileOf(b, prop));
++    return false;
++  }
++  const Vec here = ToTile(pos);
++  while (bot.at + 1 < bot.path.size()) {
++    const Vec& t = bot.path[bot.at].pos;
++    const Vec& after = bot.path[bot.at + 1].pos;
++    const float d = Dist2D(here, t);
++    const bool passed = d < 60 * g_m.scale && (t.x - here.x) * (after.x - t.x) + (t.z - here.z) * (after.z - t.z) < 0;
++    if (d > 22 * g_m.scale && !passed) break;
++    ++bot.at;
++    bot.replan = std::max(bot.replan, 60);
++  }
++  // straight on to a later point when nothing is in between (a body may have slid past the next one)
++  if ((g_frame + uint32_t(n) * 3) % 6 == 0) {
++    for (size_t k = std::min(bot.at + 8, bot.path.size() - 1); k > bot.at; --k) {
++      const Vec t = ToWorld(bot.path[k].pos);
++      if (Dist2D(pos, t) > 700 || std::fabs(bot.path[k].pos.y - here.y) > 90 * g_m.scale) continue;
++      if (!Broad(b, pos, LD32(b, prop + kStan), t)) continue;
++      bot.at = k;
++      bot.replan = std::max(bot.replan, 60);
++      break;
++    }
++  }
++  const PathPoint& to = bot.path[bot.at];
++  const Vec target = ToWorld(to.pos);
++  const float left = Dist2D(pos, target);
++  if (bot.at + 1 == bot.path.size() && left < std::max(25.f, reach) &&
++      (left < 45 ||
++       LineClear(b, pos, LD32(b, prop + kStan), target, kCdDoors | kCdGlass, 150))) {  // as near as the floor goes
++    bot.still = 0;
++    return true;
++  }
++  way->move = true;
++  way->yaw = YawTo(pos, target);
++
++  // doors
++  Vec look = target;
++  if (left < 200 && bot.at + 1 < bot.path.size()) look = ToWorld(bot.path[bot.at + 1].pos);
++  uint32_t door = DoorAhead(b, pos, target);
++  if (door && !DoorStops(b, pos, LD32(b, prop + kStan), target)) door = 0;
++  if (!door && left < 200 && to.tile >= 0) {
++    door = DoorAhead(b, target, look);
++    if (door && !DoorStops(b, target, g_m.nav.tiles[size_t(to.tile)].ga, look)) door = 0;
++  }
++  // the one that is opening: not into it before it is wide open
++  if (!door && bot.door && b[bot.door + kDoorState] == 1 && bot.door_frames < 280 && LD32(b, bot.door + kObjProp) &&
++      LDF(b, bot.door + kDoorOpen) < LDF(b, bot.door + kDoorMax) * 0.9f)
++    door = bot.door;
++  if (door && Dist2D(LDV(b, LD32(b, door + kObjProp) + kPos), pos) < 330) {
++    if (door != bot.last_door) bot.last_door = door, bot.door_total = 0;
++    if (door != bot.door) bot.door = door, bot.door_frames = 0;
++    ++bot.door_frames, ++bot.door_total;
++    const Vec at = LDV(b, LD32(b, door + kObjProp) + kPos);
++    way->look = true;
++    way->look_yaw = YawTo(pos, at);
++    // (a second press shuts it again, so the two of them take turns)
++    way->use = Dist2D(pos, at) < 230 && b[door + kDoorState] == 0 && (bot.door_frames + n * 30) % 60 < 3;
++    // a door that swings shuts again when it touches somebody: stand back while it opens
++    const float near = Dist2D(pos, at);
++    if (b[door + kDoorState] == 1) {
++      way->move = near < 150 && StepBack(b, pos, LD32(b, prop + kStan), at, &way->yaw);
++    } else if (near < 170 && bot.door_frames > 70 && bot.door_frames % 90 < 25) {
++      way->move = StepBack(b, pos, LD32(b, prop + kStan), at, &way->yaw);
++    } else if (near < 110) {
++      way->move = false;
++    }
++    const uint32_t keys = LD32(b, door + kDoorKeys);
++    if (bot.door_frames == 60 && keys && !bot.key && (HeldKeys(b) & keys) != keys) {
++      // its key first: from the floor, or from the guard who has it
++      for (uint32_t k : g_m.keys)
++        if ((LD32(b, k + 0x80) & keys) && Holder(b, k) != 1 && !g_m.tried_keys.count(k)) {
++          REXKRNL_INFO("reEye bots: player {} needs a key ({:#x}) for a door, goes to get it", n + 1, keys);
++          bot.key = k, bot.key_frames = 0;
++          g_m.tried_keys.insert(k);
++          bot.have_goal = false;
++          break;
++        }
++    }
++    const Bot& other = g_bots[1 - n];
++    if (bot.door_frames == 30 && other.lever && SameDoor(b, other.lever_door, door)) {
++      bot.door_frames = 29;  // the other one is at its switch: a second press would shut it
++    } else if (bot.door_frames == 30 && (LD32(b, door + kObjFlags) & kCannotActivate) && !bot.lever &&
++        g_frame - bot.lever_last > 1800) {
++      // its switch, when there is one on this side
++      for (const auto& [thing, opens] : g_m.switches) {
++        if (!SameDoor(b, opens, door) || !LD32(b, thing + kObjProp)) continue;
++        const Vec sw = LDV(b, thing + kObjPos);
++        if ((sw.x - at.x) * (pos.x - at.x) + (sw.z - at.z) * (pos.z - at.z) <= 0) continue;
++        REXKRNL_INFO("reEye bots: player {} goes to the switch of the door at ({:.0f} {:.0f} {:.0f})", n + 1, at.x,
++                     at.y, at.z);
++        bot.lever = thing, bot.lever_door = door, bot.lever_frames = 0, bot.lever_last = g_frame;
++        bot.have_goal = false;
++        break;
++      }
++    }
++    if (bot.door_frames == 20 && !bot.lock) {
++      for (const auto& [lock, holds] : g_m.locks)
++        if (SameDoor(b, holds, door) && Locked(b, lock)) {
++          REXKRNL_INFO("reEye bots: player {} shoots a padlock", n + 1);
++          bot.lock = lock, bot.lock_frames = 0;
++          break;
++        }
++    }
++    if (bot.door_frames == 300) {
++      Forced(n, fmt::format("door at ({:.0f} {:.0f} {:.0f}) opened (flags {:#x} {:#x}, needs keys {:#x}, has {:#x})",
++                            at.x, at.y, at.z, LD32(b, door + 8), LD32(b, door + 0xC), keys, HeldKeys(b)));
++      Call(sub_820DE8C0, door, 1);
++      bot.door_frames = 0;
++    }
++    bot.still = std::min(bot.still, 40);
++    if (bot.door_total > 900) bot.still = 420, bot.door_total = 0;  // the two of them keep shutting it: past it
++    bot.door_lost = 0;
++  } else if (++bot.door_lost > 40) {
++    bot.door = 0;
++  }
++
++  // getting on? What counts is the way left, not moving about
++  float rest = Dist2D(here, to.pos);
++  for (size_t k = bot.at; k + 1 < bot.path.size(); ++k) rest += Dist3D(bot.path[k].pos, bot.path[k + 1].pos);
++  rest /= g_m.scale;
++  if (Dist3D(goal, bot.rest_goal) > 80 || rest < bot.rest - 45) {
++    bot.rest = rest, bot.rest_goal = goal;
++    bot.still = 0;
++  } else {
++    ++bot.still;
++  }
++  if ((bot.still == 40 || bot.still == 200) && !bot.door) {
++    if (Dist2D(pos, bot.around) > 250) bot.around_tries = 0;
++    bot.around = pos;
++    if (++bot.around_tries <= 4 && Around(b, n, pos, LD32(b, prop + kStan), target)) return false;
++  }
++  if (bot.still == 45 || bot.still == 110 || bot.still == 180) {
++    // sideways past whatever is in the way, the least turn that is free
++    static constexpr float kTry[] = {40, -40, 75, -75, 110, -110, 150, -150};
++    const int k0 = bot.still == 45 ? 0 : bot.still == 110 ? 3 : 5;
++    for (int k = 0; k < 8; ++k) {
++      const float turn = kTry[(k + k0) % 8];
++      const float a = (way->yaw + turn) * kPi / 180;
++      const Vec z{pos.x - std::sin(a) * 110, pos.y, pos.z + std::cos(a) * 110};
++      if (!LineClear(b, pos, LD32(b, prop + kStan), z, kCdObjs | kCdDoors, -1)) continue;
++      bot.dodge = turn, bot.dodge_frames = 26 + 8 * (bot.still / 60);
++      break;
++    }
++    way->use = true;
++  }
++  if (bot.still == 240 && g_frame - bot.detour > 1500) {  // another way round, if there is one
++    const int t = to.tile >= 0 ? to.tile : TileOf(b, prop);
++    if (t >= 0) g_m.extra[size_t(t)] += 800 * g_m.scale;
++    bot.replan = 0;
++    bot.rest = 1e9f;
++    bot.still = 0;
++    bot.detour = g_frame;
++  }
++  // the same when it goes to and fro in one place, or its goal keeps moving
++  if (Dist3D(pos, bot.anchor) > 160) bot.anchor = pos, bot.anchored = 0;
++  else if (++bot.anchored > 600) bot.anchored = 0, bot.still = 420;
++  if (bot.still >= 420 ||
++      (bot.still > 240 && g_frame - bot.detour < 1500)) {  // (sooner when it has just tried another way)
++    Forced(n, fmt::format("moved from ({:.0f} {:.0f} {:.0f}) to ({:.0f} {:.0f} {:.0f}), stuck", pos.x, pos.y, pos.z,
++                          target.x, target.y, target.z));
++    if (to.tile >= 0) Teleport(b, p, target, g_m.nav.tiles[size_t(to.tile)].ga);
++    bot.still = 0;
++    bot.replan = 0;
++  }
++  if (bot.dodge_frames > 0) --bot.dodge_frames, way->yaw += bot.dodge;
++  return false;
++}
++
++// ---------------------------------------------------------------------------------------------------------------------
++// doing the steps
++
++// aims at a point; true when on it
++bool AimAt(uint8_t* b, uint32_t p, const Vec& at, Way* way) {
++  const Vec eye = LDV(b, LD32(b, p + kProp) + kPos);
++  way->look = true;
++  way->look_yaw = YawTo(eye, at);
++  way->look_pitch = std::atan2(at.y - eye.y, std::max(Dist2D(eye, at), 1.f)) * 180 / kPi;
++  return std::fabs(Turn(way->look_yaw - LDF(b, p + kTheta))) < 2.5f &&
++         std::fabs(Turn(way->look_pitch - LDF(b, p + kVerta))) < 2.5f;
++}
++
++// goes to pick an object up: off the floor, or off the guard who carries it
++void GetObject(uint8_t* b, int n, uint32_t obj, Way* way) {
++  Bot& bot = g_bots[n];
++  const uint32_t p = Player(b, n), prop = LD32(b, p + kProp);
++  const Vec pos = LDV(b, prop + kPos);
++  if (Holder(b, obj) == 2) {
++    for (uint32_t up = LD32(b, LD32(b, obj + kObjProp) + 0x20); up; up = LD32(b, up + 0x20)) {
++      if (b[up] != 3) continue;
++      Hint(b, up);
++      const Vec at = LDV(b, up + kPos);
++      const uint32_t c = LD32(b, up + 8);
++      const bool spared = c == bot.spared && g_frame < bot.spared_until;
++      if (!spared && Dist2D(at, pos) < 1500 && Visible(b, prop, up, 150)) bot.foe = c;
++      else WalkTo(b, n, at, 60, way);
++      return;
++    }
++    return;
++  }
++  const Vec at = LDV(b, obj + kObjPos);
++  Hint(b, LD32(b, obj + kObjProp));
++  const bool there = WalkTo(b, n, at, 30, way);
++  const bool beside = Dist2D(at, pos) < 200 && std::fabs(at.y - pos.y) < 200;  // on something it can't step onto?
++  if (!there && !beside) return;
++  if (there) AimAt(b, p, at, way), way->use = bot.act_frames % 20 < 3;
++  if (++bot.act_frames == 360) {
++    Forced(n, fmt::format("took the object at ({:.0f} {:.0f} {:.0f})", at.x, at.y, at.z));
++    const uint32_t oprop = LD32(b, obj + kObjProp);
++    Call(sub_820CF358, oprop, Call(sub_820E1868, oprop, 1));
++  }
++}
++
++void DoStep(uint8_t* b, int n, Way* way, Pad* pad) {
++  Bot& bot = g_bots[n];
++  const uint32_t p = Player(b, n), prop = LD32(b, p + kProp);
++  const Vec pos = LDV(b, prop + kPos);
++  const Step& s = g_m.plan->steps[size_t(bot.step)];
++  ++bot.step_frames;
++  if (bot.step_frames % 15 == 0 && StepDone(b, s)) {
++    FinishStep(n, false);
++    return;
++  }
++  if (bot.step_frames > uint32_t(s.seconds) * 60u) {
++    FinishStep(n, s.kind != Step::kWait || s.bit || s.objective >= 0);
++    return;
++  }
++  if (bot.key) {
++    if (Holder(b, bot.key) == 1 || ++bot.key_frames > 45 * 60) {
++      REXKRNL_INFO("reEye bots: player {} {} the key", n + 1, Holder(b, bot.key) == 1 ? "has" : "could not get");
++      bot.key = 0, bot.have_goal = false, bot.act_frames = 0;
++    } else {
++      return GetObject(b, n, bot.key, way);
++    }
++  }
++  if (bot.lock) {
++    if (!Locked(b, bot.lock)) {
++      bot.lock = 0, bot.door_frames = 0;
++    } else {
++      const Vec to = LDV(b, bot.lock + kObjPos);
++      Hint(b, LD32(b, bot.lock + kObjProp));
++      const bool laser =
++          (LD32(b, bot.lock + 0xC) & 0x200000) != 0;  // a bolt for the watch's laser, which reaches little
++      const float reach = laser ? 70 : 260;
++      const bool near = Dist2D(to, pos) < reach && LineClear(b, pos, LD32(b, prop + kStan), to, 0, 150);
++      if (!near && bot.lock_frames < 600) WalkTo(b, n, to, laser ? 50 : 120, way);
++      const bool ready = Equip(b, bot, p, laser ? kWatchLaser : std::max(BestGun(b, p), 4u));
++      if ((near || Dist2D(to, pos) < (laser ? 100 : 160)) && AimAt(b, p, to, way) && ready)
++        pad->fire = bot.lock_frames % (laser ? 60 : 10) < (laser ? 50 : 6);
++      if (++bot.lock_frames == (laser ? 240 : 700)) {
++        Forced(n, "shot a padlock");
++        DamageObj(b, bot.lock, 1000);
++      }
++      if (bot.lock_frames > 760) bot.lock = 0;
++      return;
++    }
++  }
++  if (bot.lever) {
++    if (!DoorShut(b, bot.lever_door) || ++bot.lever_frames > 12 * 60) {
++      if (DoorShut(b, bot.lever_door)) REXKRNL_WARN("reEye bots: player {}: the switch did not open the door", n + 1);
++      bot.lever = 0, bot.have_goal = false, bot.act_frames = 0;
++    } else {
++      const Vec to = LDV(b, bot.lever + kObjPos);
++      Hint(b, LD32(b, bot.lever + kObjProp));
++      if (WalkTo(b, n, to, 130, way) && AimAt(b, p, to, way)) way->use = bot.lever_frames % 60 < 3;
++      return;
++    }
++  }
++  uint32_t obj = 0;
++  Vec at;
++  switch (s.kind) {
++    case Step::kGo:
++      if (s.item < 0) Equip(b, bot, p, 1);
++      if (!PadPos(b, s.what, &at)) return FinishStep(n, true);
++      HintPad(b, s.what);
++      if (WalkTo(b, n, at, s.reach ? float(s.reach) : 90.f, way) && !s.bit && s.objective < 0) FinishStep(n, false);
++      return;
++    case Step::kWait: return;
++    case Step::kUnlock: {
++      float best = 1e9f;
++      for (const auto& [lock, holds] : g_m.locks)
++        if (const float d = Dist2D(LDV(b, lock + kObjPos), pos); Locked(b, lock) && d < best)
++          best = d, bot.lock = lock, bot.lock_frames = 0;
++      return;
++    }
++    case Step::kSpot: {  // straight to a spot, to the inch
++      const float k = 1 / g_m.scale;
++      const Vec to{float(s.what >> 16) * k, pos.y, float(s.what & 0xFFFF) * k};
++      if (Dist2D(pos, to) < 25) return FinishStep(n, false);
++      way->yaw = YawTo(pos, to);
++      way->look = true, way->look_yaw = way->yaw, way->look_pitch = -20;
++      way->move = std::fabs(Turn(way->yaw - LDF(b, p + kTheta))) < 6;  // turns first, so it doesn't slide aside
++      way->slow = Dist2D(pos, to) < 110;
++      return;
++    }
++    case Step::kItem:  // at a pad, or wherever it stands
++      if (s.what >= 0) {
++        if (!PadPos(b, s.what, &at)) return FinishStep(n, true);
++        HintPad(b, s.what);
++        if (!WalkTo(b, n, at, s.reach ? float(s.reach) : 90.f, way)) return;
++      }
++      way->look = true, way->look_yaw = LDF(b, p + kTheta), way->look_pitch = -35;
++      if (!Equip(b, bot, p, uint32_t(s.item))) return;
++      if (++bot.act_frames > 60) pad->fire = bot.act_frames < 66;
++      if (s.item == 0x3D && bot.act_frames > 60) {  // the key left in its place: no bot picks it up again
++        for (int k = bot.step; k-- > 0;) {
++          const Step& got = g_m.plan->steps[size_t(k)];
++          const uint32_t key = got.kind == Step::kGet ? Tagged(got.what) : 0;
++          if (!key) continue;
++          ST32(b, key + 8, LD32(b, key + 8) | 0x100000);
++          break;
++        }
++      }
++      if (bot.act_frames > 200) FinishStep(n, false);
++      return;
++    case Step::kKill: case Step::kTalk: case Step::kVisit: {
++      const uint32_t c = FindChr(b, s.what);
++      if (s.kind == Step::kVisit && (!c || ChrDown(b, c))) return FinishStep(n, false);
++      if (!c || (s.kind == Step::kTalk && ChrDown(b, c))) return;
++      at = LDV(b, LD32(b, c + kChrProp) + kPos);
++      Hint(b, LD32(b, c + kChrProp));
++      const bool seen = Visible(b, prop, LD32(b, c + kChrProp), 150);
++      if (s.kind == Step::kVisit) {
++        if (WalkTo(b, n, at, 220, way)) FinishStep(n, false);
++        return;
++      }
++      if (s.kind == Step::kTalk) {
++        if (s.item < 0) Equip(b, bot, p, 1);  // empty hands (1 is the fist)
++        if (WalkTo(b, n, at, 170, way)) AimAt(b, p, at, way), way->use = bot.act_frames++ % 60 < 3;
++        return;
++      }
++      if (seen && Dist2D(at, pos) < 1500) {
++        bot.foe = c;
++        if (++bot.act_frames == 900) {
++          Forced(n, fmt::format("killed chr {}, who took no damage", s.what));
++          HitChr(b, c);
++        }
++      } else {
++        WalkTo(b, n, at, 150, way);
++      }
++      return;
++    }
++    default: break;
++  }
++  obj = Tagged(s.what);
++  if (!obj || !LD32(b, obj + kObjProp)) return;  // not in the level (yet)
++  at = LDV(b, obj + kObjPos);
++  Hint(b, LD32(b, obj + kObjProp));
++  switch (s.kind) {
++    case Step::kGet: return GetObject(b, n, obj, way);
++    case Step::kUse: {
++      if (!WalkTo(b, n, at, 130, way)) return;
++      const bool aimed = AimAt(b, p, at, way);
++      ++bot.act_frames;
++      if (LD32(b, obj + kObjRuntime) & kActivated) bot.act_stage = 1;
++      if (bot.act_stage == 1 && !s.bit) return FinishStep(n, false);
++      if (aimed) way->use = bot.act_frames % 40 < 3;
++      if (bot.act_frames == 300) {
++        Forced(n, fmt::format("used tag {}", s.what));
++        ST32(b, obj + kObjRuntime, LD32(b, obj + kObjRuntime) | kActivated);
++      }
++      return;
++    }
++    case Step::kGadget: {
++      if (b[obj + 3] == 1 && !DoorShut(b, obj)) return FinishStep(n, false);  // a door it was to open
++      if (!WalkTo(b, n, at, s.reach ? float(s.reach) : 140.f, way)) return;
++      ++bot.act_frames;
++      const bool ready = Equip(b, bot, p, uint32_t(s.item));
++      const bool aimed = AimAt(b, p, at, way);
++      if (ready && aimed) pad->fire = bot.act_frames % 90 < 6;
++      return;
++    }
++    case Step::kDestroy: {
++      const float d = Dist2D(at, pos);
++      const bool explosive = s.item != 0;
++      const float range = explosive ? 220.f : bot.range;
++      if (!bot.have_goal || Dist3D(at, bot.goal) > 80) Plan(b, n, at);
++      // in sight: a free line to the floor under it (the thing itself may hang on a wall)
++      uint32_t end = 0;
++      if (d > range || !LineClear(b, pos, LD32(b, prop + kStan), bot.stand, kCdDoors | kCdGlass, 150, &end) ||
++          std::fabs(FloorHeight(b, end, bot.stand.x, bot.stand.z) - bot.stand.y) > 120) {  // (or the floor below it)
++        if (!WalkTo(b, n, at, explosive ? 200.f : 120.f, way)) return;
++      }
++      const bool ready = Equip(b, bot, p, explosive ? uint32_t(s.item) : std::max(BestGun(b, p), 4u));
++      // its middle may be off to a side of where it hangs: some shots go around it
++      static constexpr float kOff[][2] = {{0, 0},  {0, -18}, {18, 0},   {-18, 0},
++                                          {0, 18}, {0, -36}, {30, -20}, {-30, -20}};
++      const float* off = kOff[std::max(bot.spray, 0) / 60 % 8];
++      if (!explosive && d > 1)
++        at = {at.x + (at.z - pos.z) / d * off[0], at.y + off[1], at.z - (at.x - pos.x) / d * off[0]};
++      const bool aimed = AimAt(b, p, at, way);
++      ++bot.act_frames;
++      if (ready && aimed) pad->fire = explosive ? bot.act_frames % 90 < 6 : bot.act_frames % 10 < 6;
++      if (bot.act_frames % 240 == 0) bot.range = std::max(150.f, bot.range * 0.4f);
++      if (LDF(b, obj + 0x70) != bot.hit)
++        bot.hit = LDF(b, obj + 0x70), bot.act_frames %= 240, bot.spray -= 60;  // that one hit: the same again
++      ++bot.spray;
++      if (bot.act_frames == 600) {
++        Forced(n, fmt::format("destroyed tag {}, which took no damage (now {:.1f} of {:.1f})", s.what,
++                              LDF(b, obj + 0x70), LDF(b, obj + 0x74)));
++        DamageObj(b, obj, 1000);
++      }
++      return;
++    }
++    default: return;
++  }
++}
++
++// ---------------------------------------------------------------------------------------------------------------------
++// one bot's frame
++
++bool AllDone() {
++  return !g_m.done.empty() && std::all_of(g_m.done.begin(), g_m.done.end(), [](uint8_t d) { return d != 0; });
++}
++
++bool SpotsAhead() {
++  for (size_t k = 0; k < g_m.done.size(); ++k)
++    if (!g_m.done[k] && g_m.plan->steps[k].kind == Step::kSpot)
++      return k == 0 || g_m.done[k - 1] || g_m.plan->steps[k - 1].kind == Step::kSpot;
++  return false;
++}
++
++void Drive(uint8_t* b, int n) {
++  Bot& bot = g_bots[n];
++  const uint32_t p = Player(b, n);
++  if (!p || !LD32(b, p + kProp)) return;
++  bot.port = Call(sub_820CA110, uint32_t(n)) & 3u;
++  Pad& pad = g_pads[bot.port];
++  pad = Pad{};
++  pad.on = true;
++  rex::input::X_INPUT_STATE real{};
++  if (RealPad(bot.port, &real)) {
++    const auto& g = real.gamepad;
++    if (uint16_t(g.buttons) || g.left_trigger > 60 || g.right_trigger > 60 || std::abs(int(g.thumb_lx)) > 12000 ||
++        std::abs(int(g.thumb_ly)) > 12000 || std::abs(int(g.thumb_rx)) > 12000 || std::abs(int(g.thumb_ry)) > 12000) {
++      if (!bot.human) REXKRNL_INFO("reEye bots: player {}'s controller is in use, the bot waits", n + 1);
++      bot.human = 240;
++    }
++  }
++  if (bot.human > 0) {
++    if (--bot.human == 0) bot.have_goal = false, bot.still = 0;
++    return;
++  }
++  ++bot.press;
++  const uint32_t timer = LD32(b, kGlobalTimer);
++  if (LD32(b, p + kWatch)) return;
++  if (LD32(b, kControlsLocked)) {
++    // the intro is skipped; other scenes are left to play, and skipped if they go on
++    ++bot.locked;
++    if (((timer < 1500 && timer > 120) || bot.locked > 1500) && bot.press % 60 < 3)
++      pad.buttons |= rex::input::X_INPUT_GAMEPAD_A;
++    return;
++  }
++  bot.locked = 0;
++  if (!Alive(b, p)) {
++    if (!bot.down) {
++      const Vec at = LDV(b, LD32(b, p + kProp) + kPos);
++      REXKRNL_INFO("reEye bots: player {} is down at ({:.0f} {:.0f} {:.0f})", n + 1, at.x, at.y, at.z);
++    }
++    bot.down = true;
++    bot.foe = 0, bot.still = 0, bot.have_goal = false;
++    if (bot.press % 60 < 3) pad.buttons |= rex::input::X_INPUT_GAMEPAD_A;
++    return;
++  }
++  bot.down = false;
++  if (REXCVAR_GET(ge_bots_immortal)) {
++    STF(b, p + kHealth, 1.f);
++    STF(b, p + kHealth + 4, 1.f);  // and armor: an explosion takes more than a life at once
++    if (bot.press % 120 == 0)
++      for (uint32_t a = p + kAmmo; a < p + kAmmoEnd; a += 4)
++        if (LD32(b, a) < 20) ST32(b, a, 50);
++  }
++  Call(sub_820C9B40, uint32_t(n));
++  const uint32_t prop = LD32(b, p + kProp);
++  const Vec pos = LDV(b, prop + kPos);
++  Way way;
++  g_hint = 0;
++
++  if (REXCVAR_GET(ge_bots_immortal) && n == 0 && bot.press % 30 == 0) KeepFriends(b);
++
++  // a partner who is down comes first: stand by them and hold Cross
++  const int other = 1 - n;
++  const uint32_t q = Player(b, other);
++  bool reviving = false;
++  if (q && LD32(b, q + kDead) && LD32(b, q + kProp) && !bot.foe) {
++    if (WalkTo(b, n, LDV(b, LD32(b, q + kProp) + kPos), 120, &way)) {
++      pad.buttons |= rex::input::X_INPUT_GAMEPAD_A;
++      reviving = true;
++    }
++  } else if (g_m.plan) {
++    ChooseStep(b, n);
++    if (bot.step >= 0) DoStep(b, n, &way, &pad);
++    else if (Vec end;
++             AllDone() && g_m.plan->steps.back().kind == Step::kGo && PadPos(b, g_m.plan->steps.back().what, &end))
++      HintPad(b, g_m.plan->steps.back().what), WalkTo(b, n, end, 60, &way);  // the way out
++    else if (q && Alive(b, q) && !SpotsAhead())  // not onto a floor the other one has to pick its way over
++      WalkTo(b, n, LDV(b, LD32(b, q + kProp) + kPos), 250, &way);
++  }
++
++  // guards on the way
++  const Step* step = bot.step >= 0 ? &g_m.plan->steps[size_t(bot.step)] : nullptr;
++  const bool gadget = step && ((step->item > 0 && bot.act_frames > 0) || step->item < 0);  // its hands are taken
++  // and nobody holds a gun while one of them meets somebody who minds it
++  const Bot& mate = g_bots[other];
++  const bool polite = !step && mate.step >= 0 && g_m.plan && g_m.plan->steps[size_t(mate.step)].item < 0;
++  if (polite) bot.foe = 0, Equip(b, bot, p, 1);
++  if (!reviving && !gadget && !polite) ChooseFoe(b, bot, prop);
++  if (bot.foe && !gadget && !reviving) {
++    const uint32_t gun = BestGun(b, p);
++    const bool ready = !gun || Equip(b, bot, p, gun);
++    Vec at = LDV(b, LD32(b, bot.foe + kChrProp) + kPos);
++    if (!gun) {  // fists: up to them
++      way = Way{};
++      Hint(b, LD32(b, bot.foe + kChrProp));
++      WalkTo(b, n, at, 70, &way);
++      way.look = false;
++    }
++    at.y += Wanted(b, bot.foe) && Dist2D(at, pos) < 700 ? 62 : 20;
++    Way aim;
++    const bool on = AimAt(b, p, at, &aim);
++    if (!way.use) way.look = true, way.look_yaw = aim.look_yaw, way.look_pitch = aim.look_pitch;
++    if (ready && on) pad.fire = bot.press % 9 < 6;
++    ++bot.foe_frames;
++    if (LDF(b, bot.foe + 0xFC) != bot.foe_damage) bot.foe_damage = LDF(b, bot.foe + 0xFC), bot.foe_frames = 0;
++    if (bot.foe_frames > 360) {  // no shot gets there: leave it for a while
++      const Vec c = LDV(b, LD32(b, bot.foe + kChrProp) + kPos);
++      REXKRNL_INFO("reEye bots: player {} can't hit chr {} at ({:.0f} {:.0f} {:.0f}) from ({:.0f} {:.0f} {:.0f})",
++                   n + 1, LDS16(b, bot.foe), c.x, c.y, c.z, pos.x, pos.y, pos.z);
++      bot.spared = bot.foe, bot.spared_until = g_frame + 900, bot.foe = 0, bot.foe_frames = 0;
++    }
++  }
++
++  // the view: straight there, no faster than a hand
++  float yaw = way.look ? way.look_yaw : way.move ? way.yaw : LDF(b, p + kTheta);
++  const float pitch = way.look ? way.look_pitch : 0;
++  const float theta = LDF(b, p + kTheta),
++              dyaw = std::clamp(Turn(yaw - theta), way.move ? -5.f : -7.f, way.move ? 5.f : 7.f);
++  float now = theta + dyaw;
++  if (now < 0) now += 360;
++  if (now >= 360) now -= 360;
++  STF(b, p + kTheta, now);
++  const float verta = LDF(b, p + kVerta);
++  STF(b, p + kVerta, std::clamp(verta + std::clamp(pitch - verta, -5.f, 5.f), -80.f, 80.f));
++  if (way.move) {
++    const float rel = Turn(way.yaw - now) * kPi / 180;  // + is to the left
++    pad.ly = std::cos(rel);
++    pad.lx = -std::sin(rel);
++    // (its speed turns with it, so a sharp turn at a run throws it wide)
++    if (way.slow || (!way.look && std::fabs(Turn(way.yaw - now)) > 50)) pad.ly *= 0.5f, pad.lx *= 0.5f;
++  }
++  if (way.use) pad.buttons |= rex::input::X_INPUT_GAMEPAD_A;
++  if (g_frame % 300 == uint32_t(n)) {
++    REXKRNL_INFO(
++        "reEye bots: player {} at ({:.0f} {:.0f} {:.0f}) step {} way {}/{} still {} foe {} health {:.2f} gun {}", n + 1,
++        pos.x, pos.y, pos.z, bot.step, bot.at, bot.path.size(), bot.still, bot.foe ? int(LDS16(b, bot.foe)) : -1,
++        LDF(b, p + kHealth), LD32(b, p + kHand));
++  }
++}
++
++// ---------------------------------------------------------------------------------------------------------------------
++// the campaign
++
++void MissionOver(uint8_t* b) {
++  int done = 0, given_up = 0;
++  for (uint8_t d : g_m.done) done += d == 1, given_up += d == 2;
++  std::string obj;
++  for (int i = 0; i < 10; ++i)
++    if (g_m.status[i]) obj += fmt::format(" {}:{}", char('A' + i), g_m.status[i] == 1 ? "complete" : "FAILED");
++  REXKRNL_INFO("reEye bots: {} over after {:.0f} s: objectives{}, {} of {} steps, {} given up, {} forced{}",
++               g_m.plan ? g_m.plan->name : "?", (g_frame - g_m.started) / 60.f, obj, done, g_m.done.size(), given_up,
++               g_m.forced, LD32(b, kKilled) ? ", KILLED" : "");
++}
++
++void Frame(uint8_t* b) {
++  ++g_frame, ++g_packet;
++  static bool added = false, first = true;
++  if (!added) {
++    auto* is = Input();
++    if (!is) return;
++    is->AddDriver(std::make_unique<BotDriver>());
++    added = true;
++  }
++  if (g_mode < 0) g_mode = std::clamp(int(REXCVAR_GET(ge_bots)), 0, 2);
++  // both sticks held in for a second: bots off, both, only player 2
++  bool combo = false, touched = false;
++  for (uint32_t port = 0; port < 4; ++port) {
++    rex::input::X_INPUT_STATE st{};
++    if (!RealPad(port, &st)) continue;
++    constexpr uint16_t kBoth = rex::input::X_INPUT_GAMEPAD_LEFT_THUMB | rex::input::X_INPUT_GAMEPAD_RIGHT_THUMB;
++    combo = combo || (uint16_t(st.gamepad.buttons) & kBoth) == kBoth;
++    touched = touched || uint16_t(st.gamepad.buttons) != 0;
++  }
++  g_combo = combo ? g_combo + 1 : 0;
++  const uint32_t stage = LD32(b, kStageNum);
++  if (g_combo == 60) {
++    g_mode = (g_mode + 1) % 3;
++    const char* what = g_mode == 0 ? "BOTS: OFF" : g_mode == 1 ? "BOTS: PLAYERS 1 AND 2" : "BOTS: PLAYER 2";
++    REXKRNL_INFO("reEye {}", what);
++    if (stage != kStageTitle)
++      for (int i = 0; i < 2; ++i) Tell(b, i, what);
++  }
++  const int mode = g_mode;
++  g_bots[0].on = mode == 1;
++  g_bots[1].on = mode == 1 || mode == 2;
++  const bool title = stage == kStageTitle || LD32(b, kGameMode) == 2;
++  if (title || mode == 0) {
++    // in the menus the virtual pads are on and idle, so the menus offer co-op
++    uint32_t main_pad = LD32(b, kMainPad);
++    for (uint32_t port = 0; main_pad > 3 && port < 4; ++port)  // nobody pressed Start yet
++      if (RealPad(port, nullptr)) main_pad = port;
++    if (main_pad > 3) main_pad = 0;
++    uint32_t second = main_pad == 0 ? 1 : 0;
++    for (uint32_t port = 0; port < 4; ++port)
++      if (port != main_pad && RealPad(port, nullptr)) {
++        second = port;
++        break;
++      }
++    for (uint32_t port = 0; port < 4; ++port) {
++      g_pads[port] = Pad{};
++      g_pads[port].on = LD32(b, kGameMode) != 2 && ((mode == 1 && port == main_pad) || (mode != 0 && port == second));
++    }
++  }
++  if (first && g_frame >= 10) {
++    first = false;
++    const int s = REXCVAR_GET(ge_bots_stage);
++    if (mode != 0 && s >= 1 && s <= gebots::kMissions) g_next = s - 1, g_wait = 30;
++  }
++  if (title) {
++    if (g_m.stage != kStageTitle) {
++      const int i = gebots::MissionIndex(g_m.stage);
++      MissionOver(b);
++      if (mode != 0 && REXCVAR_GET(ge_bots_campaign) && i >= 0 && i + 1 < gebots::kMissions)
++        g_next = i + 1, g_wait = 600;
++      g_m = Mission{};
++    }
++    if (g_wait > 0 && touched) g_wait = 0;  // somebody is using the menus
++    if (g_wait > 0 && --g_wait == 0 && mode != 0) {
++      const int d = REXCVAR_GET(ge_bots_difficulty);
++      if (d >= 0 && d <= 2) ST32(b, kDifficulty, uint32_t(d));
++      REXKRNL_INFO("reEye bots: starting mission {}", g_next + 1);
++      if (LD32(b, kMainPad) > 3)  // nobody pressed Start: player 1 is on the pad chosen above
++        for (uint32_t port = 0; port < 4; ++port)
++          if (g_pads[port].on ? mode == 1 : RealPad(port, nullptr)) {
++            ST32(b, kMainPad, port);
++            break;
++          }
++      ST32(b, kNextStage, gebots::MissionStage(g_next));
++    }
++    return;
++  }
++  if (mode == 0 || !Player(b, 0) || !LD32(b, Player(b, 0) + kProp)) return;
++  static uint32_t last_timer = 0;
++  const uint32_t timer = LD32(b, kGlobalTimer);
++  const bool restarted = timer < last_timer;
++  last_timer = timer;
++  if (timer < 5) return;
++  if (g_m.stage != stage || restarted) LoadMission(b, stage);
++  if (g_m.nav.tiles.empty()) return;
++  if (g_frame % 30 == 0) LogObjectives(b);
++  const uint32_t cur = LD32(b, kCurPlayerNum);
++  for (int i = 0; i < 2; ++i)
++    if (g_bots[i].on) Drive(b, i);
++  Call(sub_820C9B40, cur);
++}
++}  // namespace
++
++void ge_bots_frame() { Frame(membase()); }
++
++bool ge_bots_drives(uint32_t player) {
++  const uint8_t* b = membase();
++  return player < 2 && g_bots[player].on && !g_bots[player].human && LD32(b, kStageNum) != kStageTitle &&
++         LD32(b, kGameMode) != 2;
++}
+diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
+--- a/src/ge_coop.cpp
++++ b/src/ge_coop.cpp
+@@ -406,11 +406,17 @@
+ int8_t g_told_option[4][kOptions] = {};  // the value last logged for each player's option (0 = none yet)
+ }  // namespace
+ 
++bool ge_bots_drives(uint32_t player);  // ge_bots.cpp
++
+ // 0x820EB880, entry of "player's control style" (r3 = player; 0 with no profile): players 2 to 4 get their own, or
+-// player 1's until they choose one in their watch.
++// player 1's until they choose one in their watch. A test bot's sticks are those of style 0.
+ bool ge_coop_style_get(PPCRegister& r3) {
+   const uint32_t player = OptionsPlayer(r3.u32);
+   r3.u64 = player;
++  if (ge_bots_drives(player)) {
++    r3.u64 = 0;
++    return true;
++  }
+   if (!OtherPlayer(player)) return false;
+   int style = g_style[player];
+   if (style < 0) {

@@ -126,6 +126,15 @@ tested:
 - Start opens the watch (objectives, options) for the player who presses it, full screen, and pauses everyone. That
   player uses it with their own controller (their own control style and options, too), and only they can close it.
 
+**Test bots:** two bots can play the campaign on their own, to look for bugs by watching. In a mission, hold both
+sticks in (L3 + R3) for a second: the first time players 1 and 2 become bots, the second time only player 2 (a partner
+for one person), the third time they're off. Player 2's bot needs a co-op mission; with `ge_bots = 1` or `2` in
+`ge.toml` the menus offer co-op even with one controller, as the bots bring their own. After a mission the bots go on
+with the next one. While you use a controller, its bot waits, and takes over again 4 seconds after you let go. They
+don't run out of ammo and hardly ever go down (`ge_bots_immortal`). `log.txt` tells what they do in its `reEye bots:`
+lines; `FORCED` (something they couldn't do by playing, so it was done for them), `GAVE UP` and `FAILED` are the ones
+to look at.
+
 ## Settings
 
 Settings go in `/data/reeye/ge.toml` (create it over FTP), one `name = value` per line. They apply at the next start.
@@ -145,6 +154,11 @@ Help & Options > Co-op settings rewrites this file when you change a setting the
 | `ge_keep_bodies` | `true` | Dead guards stay on the floor until the mission ends (solo and co-op). `false`: they fade out as in the original. Also in Co-op settings. |
 | `ge_melee` | `true` | Clicking the right stick (R3) hits whoever is in front of you with the gun in your hand (the punch's damage, no shot), solo and co-op; the left stick click crouches. `false`: R3 crouches, as in the original. |
 | `ge_remaster_water` | `true` | With the remastered graphics, Frigate's sea is drawn with the classic water (the remaster has none). `false`: the flat sea of the original remaster. |
+| `ge_bots` | `0` | Test bots: `1` plays players 1 and 2, `2` only player 2, `0` none. L3 + R3 for a second changes it while playing. |
+| `ge_bots_stage` | `-1` | With `ge_bots`, the mission the bots start by themselves when the game opens: `1` (Dam) to `20` (Egypt). `-1`: none. |
+| `ge_bots_difficulty` | `-1` | The difficulty of the missions the bots start: `0` Agent, `1` Secret Agent, `2` 00 Agent, `-1` the one selected. |
+| `ge_bots_campaign` | `true` | When a mission ends, the bots start the next one. `false`: they stop at the menu. |
+| `ge_bots_immortal` | `true` | The bots don't run out of ammo and hardly ever go down, and the people they must protect are hard to kill. |
 | `ge_late_flip` | `true` | A frame that takes longer than 1/60 s is shown as soon as it is ready. `false`: it waits for the next 1/60 s as in the original, so busy scenes drop from 60 to 30 fps. |
 | `vulkan_reuse_texture_sets` | `true` | Consecutive draws with the same textures share them, which is less work per draw. Try `false` if textures look wrong. |
 | `async_shader_compilation` | `false` | `true` compiles shaders in the background: no pauses, but frames that need a shader still compiling are skipped. |

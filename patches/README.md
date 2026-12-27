@@ -64,6 +64,13 @@ took 7 to 8 ms a frame at 4K):
   view's handle can't be taken for a new one. A pipeline layout change now drops the sets it isn't compatible with.
 - `CommandProcessor::WriteRegister` looked each register up only for a debug message.
 
+## rexglue-thread-start.patch
+
+- `src/core/threading_posix.cpp`: a thread created suspended said so in one lock and counted the suspension in the next.
+  A `Resume()` in between found nothing to resume, and the thread then slept for ever. When it was the XMA decoder's
+  thread, the game ran until something played an XMA sound (the end of a mission): XACT's thread waited for the decoder
+  holding XACT's lock (0x82365690) and the main thread spun on it, a frozen game. Both now happen in one lock.
+
 ## ffmpeg-ps5.patch
 
 - `config_ps5_x86_64.h`: FFmpeg's Linux x86-64 configuration without what FreeBSD lacks (`malloc.h`, `memalign`,
@@ -226,6 +233,10 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   a player's gun tick marked the bomb as used on (`openstate` 0x40), and in co-op another player was often current,
   so the bomb blew up. For the items that mark what they're used on (0x26 door decoder, 0x27 bomb defuser, 0x32
   explosive floppy, 0x37 data thief, 0x49 DAT tape), co-op answers yes when any live player holds it.
+- **Thrown item** (0x8213318C, after weaponFindThrown 0x820DC8E0, the script command 0x57 "if this item was thrown and
+  lies still"): the search goes through every prop and its children, and in co-op the players' bodies hold their items
+  as children. Surface 2's script failed the helicopter's objective when a player only took a remote mine out. Items
+  in players' hands are left out (Dam, Frigate and Silo use the command too).
 - **Distance to a pad** (0x82133044 and 0x821330A8, after `chrGetDistanceFromBondToPad` 0x82126600 in the script
   commands 0x52/0x53): in co-op the distance is the nearest live player's, so "nearer than" holds when any player is
   and "farther than" only when all are. A background script (a chr without a prop, from the stage's 0x1000+ AI lists)
@@ -261,3 +272,22 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   multiplayer option 0xF) is `ge_coop_vertical`'s in co-op.
 - **Players pass through each other** (0x820CDFA4, which replaces GoldenEye-Recomp's online-only hook there); guards
   still collide with every player.
+
+## goldeneye-testbots.patch
+
+The test bots (`ge_bots`): `src/ge_bots.cpp`, `src/ge_botnav.h` (the way) and `src/ge_botplans.h` (what to do in each
+mission). It applies after `goldeneye-coop.patch` and touches it in one place: a bot's control style is style 0.
+
+- **One hook** (0x820AE270, in the frame tick before the controllers are read at 0x8209FEE0). A virtual input driver
+  gives the runtime one pad per bot, merged with the real ones. The view angles (player + 0x254/0x264) are written
+  directly, no faster than a hand turns.
+- **The way**: A* over the level's floor tiles (stan; the first is at 0x82F6531C + 0x80) pulled straight through
+  their edges. Furniture isn't in the floor, so a bot that gets stuck searches a 42-unit grid around it with the
+  game's own line test (`stanTestLineUnobstructed` 0x82112020; top 0 and bottom 1 ignore heights, as a player's step
+  does). Doors: Cross at them, their key first (from the floor or the guard who has it), their switch (setup type 19)
+  or padlock (type 38).
+- **The plans**: each mission is a table of steps in groups (object tags, chr numbers and pads of its setup, and the
+  objective bit its script sets when the step worked). Both bots take steps of the first unfinished group.
+- **By force**: a bot stuck for 4 to 7 seconds is moved to the next point of its way, a door that doesn't open in 5
+  seconds is opened, a thing that takes no damage is destroyed. Each is a `reEye bots: FORCED` line in the log.
+- `ge_bots_stage` and the campaign start missions through the main loop's next stage (0x82423DFC).

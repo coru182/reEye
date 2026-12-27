@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.23
+
+- **Frigate's sea with the remastered graphics (a test).** The game draws the water plane only with its classic
+  sky, which runs only in classic graphics; the remastered graphics have nothing for the water, so the sea was a
+  flat dark blue. On Frigate the classic water plane is now drawn with the remastered graphics too (its clouds
+  aren't). Not tried on the console yet: if it looks wrong, `ge_remaster_water = false` turns it off.
+
 ## 0.2.22
 
 - **Frigate's hostages are freed again.** A hostage keeps its hands up until its captor "no longer exists", which in

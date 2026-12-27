@@ -47,6 +47,7 @@ Co-op settings (Help & Options) rewrites the file when you change something ther
   ge_hat_pickup = true          in co-op, Cross next to a hat shot off a guard puts it on (default); false = off
   ge_coop_players = 4           the most players in a co-op mission (2 to 4)
   ge_melee = true               R3 hits with the gun in your hand (default); false = R3 crouches as before
+  ge_remaster_water = true      Frigate's sea drawn with the classic water in the remastered graphics (default)
   ge_coop_vertical = false      two-player co-op split side by side (true) or top and bottom (false, default)
   ge_coop_revive_frames = 150   how long a revive takes, in frames (60 a second)
   ge_keep_bodies = true         dead guards stay on the floor until the mission ends; false = they fade out

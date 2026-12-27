@@ -143,6 +143,7 @@ Help & Options > Co-op settings rewrites this file when you change a setting the
 | `ge_coop_players` | `4` | The most players in a co-op mission (2 to 4). |
 | `ge_keep_bodies` | `true` | Dead guards stay on the floor until the mission ends (solo and co-op). `false`: they fade out as in the original. Also in Co-op settings. |
 | `ge_melee` | `true` | Clicking the right stick (R3) hits whoever is in front of you with the gun in your hand (the punch's damage, no shot), solo and co-op; the left stick click crouches. `false`: R3 crouches, as in the original. |
+| `ge_remaster_water` | `true` | With the remastered graphics, Frigate's sea is drawn with the classic water (the remaster has none). `false`: the flat sea of the original remaster. |
 | `ge_late_flip` | `true` | A frame that takes longer than 1/60 s is shown as soon as it is ready. `false`: it waits for the next 1/60 s as in the original, so busy scenes drop from 60 to 30 fps. |
 | `async_shader_compilation` | `false` | `true` compiles shaders in the background: no pauses, but frames that need a shader still compiling are skipped. |
 

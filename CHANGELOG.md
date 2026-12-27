@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.29
+
+- **DualSense features** (new, and only tried with a pretend controller so far). Help & Options > DualSense turns each
+  on and off.
+  - Adaptive triggers: every gun has its own R2, from the silenced PP7's light pull to the magnum's hard break. The
+    shot leaves where the trigger gives way, automatic guns shake it at their own rate of fire, and it goes loose with
+    an empty magazine and while reloading. L2 has a light resistance for aiming.
+  - Haptics: each gun, hit and reload has its own knock, on the side of the hand that fired. If the PS5 doesn't let
+    the app play them, the game's own rumble stays, as before.
+  - Light bar: the player's health, green to red.
+  - Controller speaker: your reloads, empty clicks, pickups and watch, from the game's own sounds.
+  - Gyro aiming: off at first; while aiming, or always.
+  - A test bot's controller gets none of the knocks and trigger effects, unless `ge_bots_vibration` is on.
+
 ## 0.2.28
 
 - **Lost progress.** If a small file that goes with the save (`Headers/00000001/beansave.dat.header`) was missing or

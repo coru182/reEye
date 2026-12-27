@@ -1,0 +1,795 @@
+diff -ruN a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -22,6 +22,7 @@
+     src/ge_username.cpp
+     src/ge_ce_patches.cpp
+     src/ge_coop.cpp
++    src/ge_dualsense.cpp
+     src/ge_bots.cpp
+ )
+ 
+@@ -42,3 +43,5 @@
+ set_target_properties(ge PROPERTIES OUTPUT_NAME "GoldenEye")
+ 
+ rexglue_setup_target(ge)
++# reEye: the PS5 host (ps5/dualsense_ps5.cpp) includes src/ge_dualsense.h
++target_include_directories(ge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+diff -ruN a/ge_config.toml b/ge_config.toml
+--- a/ge_config.toml
++++ b/ge_config.toml
+@@ -763,6 +763,11 @@
+ address = 0x820BDDD8
+ name = "ge_coop_player_tick"
+ registers = []
++# the player's own sounds (reload, pickups, the watch) on their DualSense's speaker (src/ge_dualsense.cpp)
++[[midasm_hook]]
++address = 0x82144920
++name = "ge_dualsense_sound"
++registers = ["r4", "r6"]
+ # a hat shot off a guard, remembered for ge_coop_player_tick's pickup
+ [[midasm_hook]]
+ address = 0x8212900C
+diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
+--- a/src/ge_coop.cpp
++++ b/src/ge_coop.cpp
+@@ -20,6 +20,7 @@
+ #include <cstdint>
+ #include <cstdio>
+ #include <array>
++#include <bit>
+ #include <cmath>
+ #include <cstring>
+ #include <deque>
+@@ -42,6 +43,12 @@
+ REXCVAR_DEFINE_BOOL(ge_coop, true, "Co-op",
+                     "The menus start on co-op (split screen) when two or more controllers are on, on one player with "
+                     "one; false: always on one player");
++void ge_dualsense_tick();  // ge_dualsense.cpp
++REXCVAR_DECLARE(bool, ge_triggers);
++REXCVAR_DECLARE(bool, ge_haptics);
++REXCVAR_DECLARE(bool, ge_light_bar);
++REXCVAR_DECLARE(bool, ge_pad_speaker);
++REXCVAR_DECLARE(int32_t, ge_gyro);
+ REXCVAR_DECLARE(bool, ge_look_upright);  // ge_hooks.cpp: Look Up/Down starts on Upright
+ REXCVAR_DEFINE_BOOL(ge_keep_bodies, true, "Gameplay",
+                     "Dead guards stay on the floor until the mission ends (solo and co-op), instead of fading out");
+@@ -1602,8 +1609,20 @@
+ 
+ bool ge_water_only() { return g_water_only; }
+ 
++// The controller of player i (0 to 3): 4 when they have none. In multiplayer each player has the controller of their
++// number.
++uint32_t ge_player_port(int i) {
++  if (i < 0 || i > 3) return 4;
++  if (g_players >= 2) return i < g_players ? g_ports[i] : 4u;
++  uint8_t* b = membase();
++  if (Player(b, 1)) return uint32_t(i);
++  const uint32_t port = LD32(b, kMainPad);
++  return i == 0 && port <= 3 ? port : 4u;
++}
++
+ void ge_coop_player_tick() {
+   Melee();
++  ge_dualsense_tick();
+   if (g_players < 2) return;
+   ShareItemNames();
+   LogInventory();
+@@ -1735,9 +1754,10 @@
+   sub_820B3E90(*ctx, b);
+ }
+ 
+-// Help & Options > Co-op settings. Help & Options (menu 0x21) draws 5 entries (lang ids at 0x8272C344: four pages and
+-// BACK) at 0x820FDD50 and picks the one under the menus' crosshair at 0x820F1248. It now has 6: CO-OP SETTINGS before
+-// BACK. Its page is the same list with the co-op settings in it; Cross on one changes it and saves ge.toml.
++// Help & Options > Co-op settings and DualSense. Help & Options (menu 0x21) draws 5 entries (lang ids at 0x8272C344:
++// four pages and BACK) at 0x820FDD50 and picks the one under the menus' crosshair at 0x820F1248. It now has 7: CO-OP
++// SETTINGS and DUALSENSE before BACK. Their pages are the same list with the settings in it; Cross on one changes it
++// and saves ge.toml.
+ namespace {
+ constexpr uint32_t kHelpIndex = 0x8272C358u;  // the highlighted entry (-1 none)
+ constexpr uint32_t kHelpTop = 0x8272C35Cu;    // the first entry's y, then the spacing (floats)
+@@ -1745,13 +1765,34 @@
+ constexpr uint32_t kCursorOff = 0x82F60FA8u;  // the crosshair is on the screen's corner "back" spot, not the list
+ constexpr uint32_t kLangBack = 0x9D66u;       // the list's last entry, BACK
+ constexpr int kHelpCoop = 4;                  // CO-OP SETTINGS
+-constexpr int kHelpBack = 5;                  // BACK, one down
+-constexpr int kSettings = 5;                  // settings on the page, BACK after them
+-bool g_coop_page = false;                     // the co-op settings page is up
++constexpr int kHelpPad = 5;                   // DUALSENSE
++constexpr int kHelpBack = 6;                  // BACK, two down
++constexpr int kSettings = 5;                  // settings on each page, BACK after them
++enum { kPageHelp, kPageCoop, kPagePad };
++int g_page = kPageHelp;                       // which list is up
++int LastRow() { return g_page == kPageHelp ? kHelpBack : kSettings; }  // its BACK
++// Its first entry's y. The screen is 330 high and entries are 28 apart: from the game's own 150, a seventh would sit
++// on the bottom edge, where a TV can cut it off.
++float ListTop() { return g_page == kPageHelp ? 122.f : 150.f; }
+ 
+ constexpr int kReviveChoices[] = {60, 150, 300};
+ 
++std::string PadSettingText(int i) {
++  switch (i) {
++    case 0: return std::string("ADAPTIVE TRIGGERS: ") + (REXCVAR_GET(ge_triggers) ? "ON" : "OFF");
++    case 1: return std::string("VIBRATION: ") + (REXCVAR_GET(ge_haptics) ? "HAPTIC" : "CLASSIC");
++    case 2: return std::string("LIGHT BAR: ") + (REXCVAR_GET(ge_light_bar) ? "HEALTH" : "OFF");
++    case 3: return std::string("CONTROLLER SPEAKER: ") + (REXCVAR_GET(ge_pad_speaker) ? "ON" : "OFF");
++    case 4: {
++      const int gyro = REXCVAR_GET(ge_gyro);
++      return gyro <= 0 ? "GYRO AIMING: OFF" : gyro == 1 ? "GYRO AIMING: WHILE AIMING" : "GYRO AIMING: ALWAYS";
++    }
++  }
++  return "";
++}
++
+ std::string SettingText(int i) {
++  if (g_page == kPagePad) return PadSettingText(i);
+   switch (i) {
+     case 0: return std::string("FRIENDLY FIRE: ") + (REXCVAR_GET(ge_friendly_fire) ? "ON" : "OFF");
+     case 1: return std::string("SPLIT SCREEN: ") + (REXCVAR_GET(ge_coop_vertical) ? "SIDE BY SIDE" : "TOP AND BOTTOM");
+@@ -1771,7 +1812,25 @@
+   REXKRNL_INFO("reEye co-op: settings saved to {}", path.string());
+ }
+ 
++void ChangePadSetting(int i) {
++  switch (i) {
++    case 0: rex::cvar::SetFlagByName("ge_triggers", REXCVAR_GET(ge_triggers) ? "false" : "true"); break;
++    case 1: rex::cvar::SetFlagByName("ge_haptics", REXCVAR_GET(ge_haptics) ? "false" : "true"); break;
++    case 2: rex::cvar::SetFlagByName("ge_light_bar", REXCVAR_GET(ge_light_bar) ? "false" : "true"); break;
++    case 3: rex::cvar::SetFlagByName("ge_pad_speaker", REXCVAR_GET(ge_pad_speaker) ? "false" : "true"); break;
++    case 4: {
++      const int gyro = REXCVAR_GET(ge_gyro);
++      rex::cvar::SetFlagByName("ge_gyro", gyro <= 0 ? "1" : gyro == 1 ? "2" : "0");
++      break;
++    }
++    default: return;
++  }
++  REXKRNL_INFO("reEye: DualSense setting \"{}\"", PadSettingText(i));
++  SaveSettings();
++}
++
+ void ChangeSetting(int i) {
++  if (g_page == kPagePad) return ChangePadSetting(i);
+   switch (i) {
+     case 0: rex::cvar::SetFlagByName("ge_friendly_fire", REXCVAR_GET(ge_friendly_fire) ? "false" : "true"); break;
+     case 1: rex::cvar::SetFlagByName("ge_coop_vertical", REXCVAR_GET(ge_coop_vertical) ? "false" : "true"); break;
+@@ -1791,53 +1850,62 @@
+ }  // namespace
+ 
+ // 0x820FDDA0, the entry's lang id before langGet (r3, entry r29): the entries past the table's 5 (and every entry of
+-// the co-op page) get BACK's, a valid id; ge_help_text puts the words in.
++// the settings pages) get BACK's, a valid id; ge_help_text puts the words in.
+ void ge_help_lang(PPCRegister& r3, PPCRegister& r29) {
+-  if (g_coop_page || r29.s32 >= kHelpCoop) r3.u64 = kLangBack;
++  if (g_page != kPageHelp || r29.s32 >= kHelpCoop) r3.u64 = kLangBack;
+ }
+ 
+ // 0x820FDDA4, after langGet: the entry's text (UTF-16BE).
+ void ge_help_text(PPCRegister& r3, PPCRegister& r29) {
+   static uint32_t buffers[kSettings] = {};
+   const int i = r29.s32;
+-  if (g_coop_page && i >= 0 && i < kSettings) {
++  if (g_page != kPageHelp && i >= 0 && i < kSettings) {
+     r3.u64 = MenuText(buffers[i], SettingText(i).c_str(), 0);
+-  } else if (!g_coop_page && i == kHelpCoop) {
++  } else if (g_page == kPageHelp && i == kHelpCoop) {
+     r3.u64 = MenuText(buffers[0], "CO-OP SETTINGS", 0);
++  } else if (g_page == kPageHelp && i == kHelpPad) {
++    r3.u64 = MenuText(buffers[1], "DUALSENSE", 0);
+   }
+ }
+ 
+-// 0x820FDE98, the draw loop's end (r11 = the table's end): one entry more.
+-void ge_help_count(PPCRegister& r11) { r11.u64 = r11.u32 + 4u; }
++// 0x820FDE98, the draw loop's end (r11 = the table's end, 5 entries): as many as the list has.
++void ge_help_count(PPCRegister& r11) { r11.u64 = r11.u32 + 4u * uint32_t(LastRow() + 1 - 5); }
+ 
+-// 0x820F134C in the interface: r3 = Circle (back) pressed, r31 = Cross pressed. The crosshair picked entry 4 for
+-// anything below the 4th; the 6th is below that. Returns true to skip the game's own handling (to 0x820F14C4).
+-bool ge_help_input(PPCRegister& r3, PPCRegister& r31) {
+-  uint8_t* b = membase();
++// ge_help_input's answer. The crosshair picked entry 4 for anything below the 4th; the others are below that.
++static bool HelpInput(uint8_t* b, PPCRegister& r3, PPCRegister& r31) {
+   int idx = int(LD32(b, kHelpIndex));
+   if (idx == kHelpCoop) {
+     const float top = LDF32(b, kHelpTop), step = LDF32(b, kHelpTop + 4);
+-    if (LDF32(b, kCursorY) > top + float(kHelpBack) * step) idx = kHelpBack, ST32(b, kHelpIndex, uint32_t(idx));
++    while (idx < LastRow() && LDF32(b, kCursorY) > top + float(idx + 1) * step) ++idx;
++    ST32(b, kHelpIndex, uint32_t(idx));
+   }
+   const bool cross = (r31.u32 & 0xFF) != 0;
+   const bool circle = r3.u32 != 0;
+   const bool on_list = LD32(b, kCursorOff) == 0;
+-  if (!g_coop_page) {
+-    if (cross && on_list && idx == kHelpCoop) {
+-      g_coop_page = true;
+-      REXKRNL_INFO("reEye co-op: co-op settings");
++  if (g_page == kPageHelp) {
++    if (cross && on_list && (idx == kHelpCoop || idx == kHelpPad)) {
++      g_page = idx == kHelpCoop ? kPageCoop : kPagePad;
++      REXKRNL_INFO("reEye: {} settings", g_page == kPageCoop ? "co-op" : "DualSense");
+       return true;
+     }
+     if (cross && on_list && idx == kHelpBack) r3.u64 = 1;  // BACK: what Circle does
+     return false;
+   }
+-  if (circle || (cross && (!on_list || idx == kHelpBack))) {
+-    g_coop_page = false;
++  if (circle || (cross && (!on_list || idx == LastRow()))) {
++    g_page = kPageHelp;
+     return true;
+   }
+   if (cross && idx >= 0 && idx < kSettings) ChangeSetting(idx);
+   return true;
+ }
++// 0x820F134C in the interface: r3 = Circle (back) pressed, r31 = Cross pressed. Returns true to skip the game's own
++// handling (to 0x820F14C4). Also keeps the list's top where its page wants it; the drawing and the picking read it.
++bool ge_help_input(PPCRegister& r3, PPCRegister& r31) {
++  uint8_t* b = membase();
++  const bool handled = HelpInput(b, r3, r31);
++  ST32(b, kHelpTop, std::bit_cast<uint32_t>(ListTop()));
++  return handled;
++}
+ 
+ // 0x82103434, the screen layout for two players (r11: 1 top and bottom, 2 side by side, from the profile's
+ // multiplayer option): in co-op, ge_coop_vertical.
+diff -ruN a/src/ge_dualsense.cpp b/src/ge_dualsense.cpp
+--- a/src/ge_dualsense.cpp
++++ b/src/ge_dualsense.cpp
+@@ -0,0 +1,488 @@
++// reEye: the DualSense in the missions. Once a tick for each player: their gun's trigger, their health on the light
++// bar, a knock in the grips for each shot, hit and reload, the gun's small sounds on the controller's speaker, and
++// aiming by turning the controller. ge_dualsense.h is what the controller side (ps5/dualsense_ps5.cpp) does with it.
++// The settings are on Help & Options > DualSense (ge_coop.cpp has the page).
++#include "ge_dualsense.h"
++
++#include <algorithm>
++#include <atomic>
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <filesystem>
++#include <fstream>
++#include <memory>
++#include <mutex>
++#include <string>
++#include <thread>
++#include <vector>
++
++#include "ge_init.h"
++#include <rex/cvar.h>
++#include <rex/filesystem.h>
++#include <rex/hook.h>
++#include <rex/logging.h>
++#include <rex/runtime.h>
++#include <rex/system/kernel_state.h>
++#include <rex/system/xmemory.h>
++
++REXCVAR_DEFINE_BOOL(ge_triggers, true, "DualSense", "Adaptive triggers: each gun has its own pull");
++REXCVAR_DEFINE_BOOL(ge_haptics, true, "DualSense",
++                    "Each gun, hit and reload has its own knock on the DualSense's haptics; off is the game's plain rumble");
++REXCVAR_DEFINE_BOOL(ge_light_bar, true, "DualSense", "The light bar shows the player's health in a mission");
++REXCVAR_DEFINE_BOOL(ge_pad_speaker, true, "DualSense", "Reloads, pickups and the watch also sound on the controller");
++REXCVAR_DEFINE_DOUBLE(ge_pad_speaker_volume, 0.7, "DualSense", "How loud the controller's speaker is").range(0.0, 1.0);
++REXCVAR_DEFINE_INT32(ge_gyro, 0, "DualSense", "Aim by turning the controller: 0 off, 1 while aiming (L2), 2 always");
++REXCVAR_DEFINE_DOUBLE(ge_gyro_sens, 1.5, "DualSense", "How far the view turns for a turn of the controller").range(0.1, 10.0);
++
++// ge_coop.cpp: the controller of player i, 4 when they have none
++uint32_t ge_player_port(int i);
++bool ge_bots_still(uint32_t port);  // ge_bots.cpp: a bot has that controller, and it must stay still
++
++namespace {
++using reeye::ds::Kick;
++using reeye::ds::Look;
++using reeye::ds::Trigger;
++
++constexpr uint32_t kCurPlayer = 0x82F1FAACu;      // g_CurrentPlayer
++constexpr uint32_t kCurPlayerNum = 0x82F1FC70u;   // player_num
++constexpr uint32_t kGlobalTimer = 0x82F1E718u;    // g_GlobalTimer: 60ths of a second since the stage started
++constexpr uint32_t kControlsLocked = 0x82F1E70Cu; // g_ControlsLockedFlag
++constexpr uint32_t kInTank = 0x82F1F8D4u;         // g_PlayerIsInTank (1 = driving)
++constexpr uint32_t kGuns = 0x82421968u;           // gitem_structs, 0x38 bytes each: has_no_model +8, stats +0xC
++
++// player struct
++constexpr uint32_t kOffNoControl = 0x80u;  // the camera has the player (intro, ending)
++constexpr uint32_t kOffProp = 0x1ACu, kOffBondDead = 0x1E0u;
++constexpr uint32_t kOffHealth = 0x1E4u, kOffArmor = 0x1E8u;  // floats, 0 to 1
++constexpr uint32_t kOffAiming = 0x22Cu;                      // 1 while the aim button is held
++constexpr uint32_t kOffYaw = 0x254u, kOffPitch = 0x264u;     // the view, in degrees
++constexpr uint32_t kOffWatch = 0x2E8u;                       // watch_animation_state (0 = no watch)
++constexpr uint32_t kOffHands = 0x928u, kHandSize = 0x3A8u;   // hands[2], the right one first
++
++// hand struct
++constexpr uint32_t kHandItem = 0x00u;   // weaponnum
++constexpr uint32_t kHandState = 0x24u;  // weapon_action_state
++constexpr uint32_t kHandAmmo = 0x2Cu;   // weapon_ammo_in_magazine
++enum HandState : uint32_t {
++  kReloadStart = 9, kReloadLower = 10, kReloadSwap = 11, kReloadRaise = 12, kDryFire = 13,
++  kSwitchLower = 5, kWatchRaise = 16,
++};
++
++// WeaponStats
++constexpr uint32_t kStatMag = 0x20u;   // MagSize, 16 bits
++constexpr uint32_t kStatRate = 0x22u;  // AutomaticFiringRate: 60ths of a second between shots, 0xFF not automatic
++
++enum Item : uint32_t {
++  kPp7 = 4, kPp7Silenced, kDd44, kKlobb, kKf7, kZmg, kD5k, kD5kSilenced, kPhantom, kAr33, kRcp90, kShotgun, kAutoShotgun,
++  kSniper, kMagnum, kGoldenGun, kSilverPp7, kGoldPp7, kLaser, kWatchLaser, kGrenadeLauncher, kRocketLauncher, kGrenade,
++  kTimedMine, kProximityMine, kRemoteMine, kDetonator, kTaser, kTankShells,
++};
++
++struct Gun {
++  uint32_t item;
++  Trigger pull;        // at rest
++  uint8_t shake;       // automatic guns: how hard the trigger shakes while they fire (0 = it doesn't)
++  uint8_t aim;         // L2's strength while this gun is out (0 = free)
++  Kick kick;           // a shot, in the grips
++};
++
++// A trigger that gives way: `end` is where, and where the game sees it pulled. libScePad's positions are tenths of
++// the trigger's way.
++constexpr Trigger Snap(uint8_t start, uint8_t end, uint8_t strength) {
++  Trigger t;
++  t.mode = Trigger::kWeapon;
++  t.a = start, t.b = end, t.c = strength;
++  t.press = uint8_t(end * 255 / 10 - 6);
++  t.release = uint8_t(start * 255 / 10 - 8);
++  return t;
++}
++constexpr Trigger Press(uint8_t start, uint8_t strength) {
++  Trigger t;
++  t.mode = Trigger::kFeedback;
++  t.a = start, t.b = strength;
++  return t;
++}
++constexpr Trigger kFree{};
++
++//            pull           shake aim  from  to   ms   level grit
++constexpr Gun kGunFeel[] = {
++    {kPp7, Snap(2, 4, 4), 0, 2, {110, 60, 70, 0.55f, 0.35f}},
++    {kPp7Silenced, Snap(2, 4, 3), 0, 2, {90, 55, 55, 0.35f, 0.15f}},
++    {kDd44, Snap(2, 5, 5), 0, 2, {100, 50, 85, 0.65f, 0.4f}},
++    {kKlobb, Snap(2, 4, 2), 5, 2, {130, 80, 40, 0.45f, 0.5f}},
++    {kKf7, Snap(2, 4, 4), 7, 2, {95, 55, 50, 0.65f, 0.4f}},
++    {kZmg, Snap(2, 4, 3), 5, 2, {120, 70, 35, 0.5f, 0.4f}},
++    {kD5k, Snap(2, 4, 3), 5, 2, {110, 65, 45, 0.5f, 0.35f}},
++    {kD5kSilenced, Snap(2, 4, 3), 4, 2, {90, 60, 40, 0.35f, 0.15f}},
++    {kPhantom, Snap(2, 4, 4), 6, 2, {100, 60, 45, 0.55f, 0.4f}},
++    {kAr33, Snap(2, 4, 4), 7, 2, {100, 55, 45, 0.7f, 0.4f}},
++    {kRcp90, Snap(2, 4, 3), 6, 2, {125, 75, 35, 0.55f, 0.35f}},
++    {kShotgun, Snap(3, 6, 7), 0, 3, {75, 38, 190, 1.0f, 0.5f}},
++    {kAutoShotgun, Snap(3, 6, 6), 0, 3, {80, 40, 160, 0.95f, 0.5f}},
++    {kSniper, Snap(3, 6, 5), 0, 4, {85, 45, 110, 0.6f, 0.2f}},
++    {kMagnum, Snap(3, 6, 8), 0, 2, {80, 38, 180, 1.0f, 0.5f}},
++    {kGoldenGun, Snap(3, 6, 8), 0, 2, {90, 35, 230, 1.0f, 0.4f}},
++    {kSilverPp7, Snap(2, 4, 5), 0, 2, {105, 55, 80, 0.65f, 0.35f}},
++    {kGoldPp7, Snap(2, 4, 5), 0, 2, {105, 50, 90, 0.7f, 0.35f}},
++    {kLaser, Snap(2, 3, 3), 0, 2, {220, 120, 70, 0.4f, 0.0f}},
++    {kWatchLaser, Press(2, 4), 0, 0, {200, 180, 45, 0.25f, 0.0f}},
++    {kGrenadeLauncher, Snap(2, 6, 7), 0, 3, {65, 35, 220, 0.95f, 0.3f}},
++    {kRocketLauncher, Snap(2, 7, 8), 0, 3, {55, 30, 380, 1.0f, 0.6f}},
++    {kGrenade, Press(3, 3), 0, 0, {70, 50, 60, 0.3f, 0.0f}},
++    {kTimedMine, Press(3, 2), 0, 0, {70, 50, 50, 0.25f, 0.0f}},
++    {kProximityMine, Press(3, 2), 0, 0, {70, 50, 50, 0.25f, 0.0f}},
++    {kRemoteMine, Press(3, 2), 0, 0, {70, 50, 50, 0.25f, 0.0f}},
++    {kDetonator, Snap(3, 5, 5), 0, 0, {150, 100, 30, 0.3f, 0.2f}},
++    {kTaser, Press(2, 4), 0, 0, {160, 140, 60, 0.35f, 0.6f}},
++    {kTankShells, Snap(2, 7, 8), 0, 0, {50, 28, 450, 1.0f, 0.5f}},
++};
++
++const Gun* FindGun(uint32_t item) {
++  for (const Gun& g : kGunFeel)
++    if (g.item == item) return &g;
++  return nullptr;
++}
++
++inline uint8_t* membase() { return rex::system::kernel_state()->memory()->virtual_membase(); }
++inline uint32_t LD32(uint8_t* b, uint32_t ga) {
++  uint32_t v;
++  std::memcpy(&v, b + ga, 4);
++  return __builtin_bswap32(v);
++}
++inline uint16_t LD16(uint8_t* b, uint32_t ga) { return uint16_t(b[ga] << 8 | b[ga + 1]); }
++inline float LDF32(uint8_t* b, uint32_t ga) {
++  const uint32_t v = LD32(b, ga);
++  float f;
++  std::memcpy(&f, &v, 4);
++  return f;
++}
++inline void STF32(uint8_t* b, uint32_t ga, float f) {
++  uint32_t v;
++  std::memcpy(&v, &f, 4);
++  v = __builtin_bswap32(v);
++  std::memcpy(b + ga, &v, 4);
++}
++
++struct Hand {
++  uint32_t item = 0, state = 0;
++  int32_t ammo = 0;
++  uint32_t shot = 0;  // when it last fired
++  bool fired = false;
++};
++struct Feel {
++  uint32_t player = 0;  // the player struct this is about: another one starts over
++  uint32_t timer = 0;
++  Hand hand[2];
++  float health = 1, armor = 0;
++  uint32_t hurt = 0;    // when they were last hit
++  bool was_hurt = false;
++};
++Feel g_feel[4];
++
++// ---------------------------------------------------------------------------------------------------------------------
++// the controller's speaker: the game's own sounds, from its sound bank (sfx.xwb, 16-bit PCM)
++
++// the sounds a player's own hands and watch make
++constexpr uint16_t kSpeakerSounds[] = {
++    50,             // a gun cocked after a reload
++    89,             // an empty gun
++    81, 229, 232, 233, 234, 235, 242,  // armour, a key card and a gun, knife, ammo, mine, laser picked up
++    237, 238,       // the watch on, off
++    241, 243, 245,  // a mine stuck on, the remote mines set off, the key analyser
++};
++constexpr uint16_t kSoundCock = 50;
++
++struct Sound {
++  uint16_t cue = 0;
++  std::vector<int16_t> samples;  // 48 kHz
++};
++std::vector<Sound> g_sounds;             // by cue; written once by the loader, read once g_sounds_ready
++std::atomic<bool> g_sounds_ready{false};
++
++uint32_t BE32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
++uint32_t BE16(const uint8_t* p) { return uint32_t(p[0]) << 8 | p[1]; }
++
++std::vector<uint8_t> ReadPart(std::ifstream& f, uint64_t at, size_t size) {
++  std::vector<uint8_t> out(size);
++  f.clear();
++  f.seekg(std::streamoff(at));
++  f.read(reinterpret_cast<char*>(out.data()), std::streamsize(size));
++  out.resize(size_t(std::max<std::streamsize>(0, f.gcount())));
++  return out;
++}
++
++// The sound bank (sfx.xsb) says which wave a cue plays; the wave bank (sfx.xwb) has the waves. Both big-endian.
++void LoadSounds(std::filesystem::path folder, std::vector<uint16_t> cues) {
++  std::vector<Sound> sounds;
++  std::ifstream bank(folder / "sfx.xsb", std::ios::binary), waves(folder / "sfx.xwb", std::ios::binary);
++  const std::vector<uint8_t> xsb = ReadPart(bank, 0, 1 << 20);
++  const std::vector<uint8_t> head = ReadPart(waves, 0, 52);
++  if (xsb.size() < 0x4A || head.size() < 52 || std::memcmp(xsb.data(), "KBDS", 4) != 0 ||
++      std::memcmp(head.data(), "DNBW", 4) != 0) {
++    REXLOG_WARN("dualsense: no sound bank in {}: nothing for the controller's speaker", folder.string());
++    return;
++  }
++  const uint32_t cue_count = BE16(&xsb[0x13]), cue_table = BE32(&xsb[0x22]);
++  const uint64_t info_at = BE32(&head[12]), entries_at = BE32(&head[20]), data_at = BE32(&head[44]);
++  const std::vector<uint8_t> info = ReadPart(waves, info_at, 88);
++  if (info.size() < 88) return;
++  const uint32_t wave_count = BE32(&info[4]), entry_size = BE32(&info[72]);
++  if (entry_size < 24 || entry_size > 256 || wave_count > 4096) return;
++  const std::vector<uint8_t> entries = ReadPart(waves, entries_at, size_t(wave_count) * entry_size);
++  for (uint16_t cue : cues) {
++    if (cue >= cue_count || uint64_t(cue_table) + 5ull * cue + 5 > xsb.size()) {
++      REXLOG_WARN("dualsense: the sound bank has no cue {}", cue);
++      continue;
++    }
++    const uint64_t sound = BE32(&xsb[cue_table + 5u * cue + 1]);
++    if (sound + 12 > xsb.size() || (xsb[sound] & 1) != 0) continue;  // a bank with several tracks a sound: not this game's
++    const uint32_t wave = BE16(&xsb[sound + 9]);
++    if (wave >= wave_count || uint64_t(wave + 1) * entry_size > entries.size()) continue;
++    const uint8_t* e = &entries[size_t(wave) * entry_size];
++    const uint32_t format = BE32(e + 4), at = BE32(e + 8), size = BE32(e + 12);
++    const uint32_t channels = (format >> 2) & 7, rate = (format >> 5) & 0x3FFFF;
++    if ((format & 3) != 0 || (format >> 31) == 0 || channels != 1 || rate < 8000 || rate > 48000 || size > (4u << 20)) {
++      REXLOG_WARN("dualsense: sound {} isn't 16-bit PCM (format {:08X}), not for the controller's speaker", cue, format);
++      continue;
++    }
++    const std::vector<uint8_t> raw = ReadPart(waves, data_at + at, size);
++    const size_t n = raw.size() / 2;
++    if (n < 2) continue;
++    auto sample = [&](size_t i) { return float(int16_t(BE16(&raw[2 * i]))); };
++    Sound s;
++    s.cue = cue;
++    s.samples.resize(size_t(double(n - 1) * 48000.0 / rate));
++    for (size_t i = 0; i < s.samples.size(); ++i) {
++      const double x = double(i) * rate / 48000.0;
++      const size_t k = std::min(size_t(x), n - 2);
++      const float t = float(x - double(k));
++      s.samples[i] = int16_t(std::lround(sample(k) * (1.f - t) + sample(k + 1) * t));
++    }
++    sounds.push_back(std::move(s));
++  }
++  REXLOG_INFO("dualsense: {} of {} sounds ready for the controller's speaker", sounds.size(), cues.size());
++  g_sounds = std::move(sounds);
++  g_sounds_ready.store(true, std::memory_order_release);
++}
++
++// the cue a sound number plays: the sound manager's table (+0xC) of 16-bit cue numbers
++uint16_t CueOf(uint8_t* b, uint32_t manager, uint32_t sound) { return LD16(b, LD32(b, manager + 0xCu) + 2u * sound); }
++
++void LoadSoundsOnce(uint8_t* b, uint32_t manager) {
++  static bool started = false;
++  if (started) return;
++  started = true;
++  std::vector<uint16_t> cues;
++  for (uint16_t s : kSpeakerSounds) {
++    const uint16_t cue = CueOf(b, manager, s);
++    if (cue != 0xFFFF) cues.push_back(cue);  // a sound this game doesn't have
++  }
++  std::string root = rex::cvar::GetFlagByName("game_data_root");
++  const auto folder = root.empty() ? rex::filesystem::GetExecutableFolder() / "assets" : std::filesystem::path(root);
++  std::thread(LoadSounds, folder, std::move(cues)).detach();
++}
++
++// ---------------------------------------------------------------------------------------------------------------------
++
++float Frac(float v) { return std::isfinite(v) ? std::clamp(v, 0.f, 1.f) : 0.f; }
++
++// green, yellow, red as health goes down; it breathes when little is left, and goes white for a moment at each hit
++void HealthLight(Look& look, float health, float armor, bool down, bool hit, uint32_t timer) {
++  look.light = true;
++  float r = std::min(1.f, 2.f * (1.f - health)), g = std::min(1.f, 2.f * health), bl = 0.f, level = 1.f;
++  if (down || health < 0.26f) {
++    r = 1.f, g = 0.f;
++    const float period = down ? 120.f : 50.f;
++    level = 0.55f + 0.45f * std::cos(6.2831853f * float(timer % uint32_t(period)) / period);
++  } else if (armor > 0.02f) {
++    bl = 0.5f * armor;  // armour cools the colour
++  }
++  if (hit) r = g = bl = level = 1.f;
++  // in steps, so the controller isn't sent a new colour every frame
++  auto step = [&](float v) { return uint8_t(std::lround(std::clamp(v * level, 0.f, 1.f) * 15.f) * 17); };
++  look.r = std::max<uint8_t>(step(r), 17);  // never all dark: libScePad refuses that
++  look.g = step(g);
++  look.b = step(bl);
++}
++
++void Gyro(uint8_t* b, uint32_t p, uint32_t port, bool playing) {
++  const int mode = REXCVAR_GET(ge_gyro);
++  if (mode <= 0) return;
++  float yaw, pitch;
++  if (!reeye::ds::Turned(port, yaw, pitch)) return;  // taken even when unused, so a turn made while not aiming is gone
++  if (!playing || (mode == 1 && LD32(b, p + kOffAiming) != 1)) return;
++  const float k = 57.29578f * float(REXCVAR_GET(ge_gyro_sens));
++  STF32(b, p + kOffYaw, LDF32(b, p + kOffYaw) + yaw * k);
++  STF32(b, p + kOffPitch, std::clamp(LDF32(b, p + kOffPitch) + pitch * k, -89.f, 89.f));
++}
++}  // namespace
++
++namespace reeye::ds {
++bool HapticsWanted() { return REXCVAR_GET(ge_haptics); }
++bool GyroWanted() { return REXCVAR_GET(ge_gyro) > 0; }
++}  // namespace reeye::ds
++
++// From ge_coop_player_tick (0x820BDDD8): the current player's tick, solo, co-op and multiplayer.
++void ge_dualsense_tick() {
++  uint8_t* b = membase();
++  const int me = int(LD32(b, kCurPlayerNum));
++  const uint32_t p = LD32(b, kCurPlayer);
++  if (me < 0 || me > 3 || !p) return;
++  const uint32_t port = ge_player_port(me);
++  if (port > 3) return;
++  const uint32_t timer = LD32(b, kGlobalTimer);
++  Feel& f = g_feel[me];
++  if (f.player != p || timer < f.timer) {  // another mission
++    f = Feel{};
++    f.player = p;
++    f.health = LDF32(b, p + kOffHealth);
++    f.armor = LDF32(b, p + kOffArmor);
++  }
++  f.timer = timer;
++
++  const bool down = LD32(b, p + kOffBondDead) != 0;
++  const bool playing = !down && LD32(b, p + kOffProp) != 0 && LD32(b, p + kOffWatch) == 0 &&
++                       LD32(b, kControlsLocked) == 0 && LD32(b, p + kOffNoControl) == 0;
++  const bool tank = playing && LD32(b, kInTank) == 1;
++  // nobody holds a bot's controller, and it may be on a table: it stays still
++  const bool held = !ge_bots_still(port);
++  auto knock = [&](const Kick& k) { if (held) reeye::ds::Knock(port, k); };
++  Look look;
++
++  // the hands: shots, reloads
++  const Gun* gun = nullptr;
++  bool loose = false, firing = false;
++  uint32_t rate = 0;
++  for (int h = 0; h < 2; ++h) {
++    const uint32_t hand = p + kOffHands + kHandSize * uint32_t(h);
++    Hand& was = f.hand[h];
++    const uint32_t item = LD32(b, hand + kHandItem), state = LD32(b, hand + kHandState);
++    const int32_t ammo = int32_t(LD32(b, hand + kHandAmmo));
++    const Gun* g = item < 0x60 ? FindGun(item) : nullptr;
++    const uint32_t entry = kGuns + 0x38u * item;
++    const uint32_t stats = g && LD32(b, entry + 8) == 0 ? LD32(b, entry + 0xC) : 0;
++    const float pan = LD32(b, p + kOffHands + kHandSize) == 0 ? 0.6f : h == 0 ? 0.85f : 0.15f;
++    if (g && item == was.item && playing) {
++      if (ammo < was.ammo) {  // one round less: a shot
++        was.shot = timer;
++        was.fired = true;
++        Kick k = g->kick;
++        k.pan = pan;
++        knock(k);
++      }
++      if (state != was.state) {
++        if (state == kReloadSwap) knock({140, 90, 30, 0.3f, 0.5f, 0.2f});        // the magazine
++        else if (state == kReloadRaise) knock({170, 80, 40, 0.4f, 0.6f, 0.4f});  // and in
++        else if (state == kDryFire) knock({240, 200, 14, 0.25f, 0.3f, pan});
++      }
++    }
++    if (item != was.item) was.fired = false;
++    was.item = item, was.state = state, was.ammo = ammo;
++    if (h == 0) {
++      gun = g;
++      const bool reloading = state >= kReloadStart && state <= kReloadRaise;
++      loose = stats && LD16(b, stats + kStatMag) != 0 && (ammo <= 0 || reloading);
++      rate = stats ? b[stats + kStatRate] : 0;
++      firing = was.fired && rate > 0 && rate < 60 && timer - was.shot <= rate + 3;
++    }
++  }
++
++  // hits
++  const float health = Frac(LDF32(b, p + kOffHealth)), armor = Frac(LDF32(b, p + kOffArmor));
++  const float lost = (f.health - health) + (f.armor - armor);
++  if (lost > 0.001f && health <= f.health + 0.001f) {
++    f.hurt = timer;
++    f.was_hurt = true;
++    knock({60, 32, 160.f + 240.f * std::min(1.f, lost * 3.f), std::min(1.f, 0.6f + lost * 2.f), 0.3f, 0.5f});
++  }
++  f.health = health, f.armor = armor;
++
++  if (REXCVAR_GET(ge_triggers) && playing && held) {
++    if (tank) {
++      look.r2 = FindGun(kTankShells)->pull;
++    } else if (gun) {
++      if (!loose) {
++        look.r2 = gun->pull;
++        if (gun->shake && firing) {
++          // the same press point: only what the finger feels changes
++          look.r2.mode = Trigger::kVibration;
++          look.r2.a = gun->pull.a, look.r2.b = gun->shake, look.r2.c = uint8_t(60u / rate);
++        }
++      }
++      if (gun->aim) look.l2 = Press(3, gun->aim);
++    }
++  }
++  if (REXCVAR_GET(ge_light_bar) && LD32(b, p + kOffNoControl) == 0)
++    HealthLight(look, health, armor, down, f.was_hurt && timer - f.hurt < 6, timer);
++  reeye::ds::Set(port, look);
++  Gyro(b, p, port, playing && held);
++}
++
++// 0x82144920, the game plays a sound (number r4, sound manager r6): the ones the current player's hands and watch make
++// also come out of their controller.
++void ge_dualsense_sound(PPCRegister& r4, PPCRegister& r6) {
++  const uint32_t sound = r4.u32;
++  if (std::find(std::begin(kSpeakerSounds), std::end(kSpeakerSounds), sound) == std::end(kSpeakerSounds)) return;
++  if (!REXCVAR_GET(ge_pad_speaker) || !r6.u32) return;
++  uint8_t* b = membase();
++  LoadSoundsOnce(b, r6.u32);
++  const int me = int(LD32(b, kCurPlayerNum));
++  const uint32_t p = LD32(b, kCurPlayer);
++  if (me < 0 || me > 3 || !p || !g_sounds_ready.load(std::memory_order_acquire)) return;
++  if (sound == kSoundCock) {  // guards cock their guns too
++    const uint32_t state = LD32(b, p + kOffHands + kHandState), left = LD32(b, p + kOffHands + kHandSize + kHandState);
++    auto busy = [](uint32_t s) { return s >= kSwitchLower && s <= kWatchRaise; };
++    if (!busy(state) && !busy(left)) return;
++  }
++  const uint32_t port = ge_player_port(me);
++  if (port > 3) return;
++  const uint16_t cue = CueOf(b, r6.u32, sound);
++  for (const Sound& s : g_sounds) {
++    if (s.cue != cue) continue;
++    reeye::ds::Speak(port, s.samples.data(), s.samples.size(), float(REXCVAR_GET(ge_pad_speaker_volume)));
++    return;
++  }
++}
++
++// ---------------------------------------------------------------------------------------------------------------------
++// Elsewhere there is no DualSense to drive: this stand-in keeps what each controller would do and, with
++// REEYE_DUALSENSE_LOG set, writes the changes to the log.
++#if !REX_PLATFORM_PS5
++namespace reeye::ds {
++namespace {
++bool Logs() {
++  static const bool on = std::getenv("REEYE_DUALSENSE_LOG") != nullptr;
++  return on;
++}
++}  // namespace
++
++void Set(uint32_t port, const Look& look) {
++  static Look last[4];
++  if (port > 3 || look == last[port]) return;
++  if (Logs()) {
++    const Look& o = last[port];
++    if (!(look.r2 == o.r2) || !(look.l2 == o.l2))
++      REXLOG_INFO("dualsense: controller {}: R2 mode {} ({} {} {}, press {}), L2 mode {} ({} {})", port + 1, look.r2.mode,
++                  look.r2.a, look.r2.b, look.r2.c, look.r2.press, look.l2.mode, look.l2.a, look.l2.b);
++    if (look.light != o.light || look.r != o.r || look.g != o.g || look.b != o.b)
++      REXLOG_INFO("dualsense: controller {}: light {} {:02X}{:02X}{:02X}", port + 1, look.light, look.r, look.g, look.b);
++  }
++  last[port] = look;
++}
++void Knock(uint32_t port, const Kick& k) {
++  if (Logs())
++    REXLOG_INFO("dualsense: controller {}: knock {}-{} Hz, {} ms, level {}, pan {}", port + 1, k.from_hz, k.to_hz, k.ms,
++                k.level, k.pan);
++}
++bool Haptics(uint32_t) { return false; }
++void Speak(uint32_t port, const int16_t*, size_t count, float volume) {
++  if (Logs()) REXLOG_INFO("dualsense: controller {}: speaker, {} ms at {}", port + 1, count / 48, volume);
++}
++bool Turned(uint32_t, float& yaw, float& pitch) {
++  yaw = pitch = 0;
++  return false;
++}
++}  // namespace reeye::ds
++#endif
+diff -ruN a/src/ge_dualsense.h b/src/ge_dualsense.h
+--- a/src/ge_dualsense.h
++++ b/src/ge_dualsense.h
+@@ -0,0 +1,64 @@
++// reEye: what the DualSense does besides the 360 controller's part. The game side (ge_dualsense.cpp) says what a
++// controller should feel, show and play; the controller side carries it out: ps5/dualsense_ps5.cpp on the PS5, and
++// a stand-in elsewhere that only logs.
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++
++namespace reeye::ds {
++
++// A trigger's resistance, in libScePad's own terms. Positions go from 0 (released) to 9 (pulled), strengths from 0
++// to 8.
++struct Trigger {
++  enum Mode : uint8_t { kOff = 0, kFeedback = 1, kWeapon = 2, kVibration = 3 };
++  uint8_t mode = kOff;
++  // kFeedback:  a = where it starts, b = strength
++  // kWeapon:    a = where it starts (2-7), b = where it gives way (a + 1 to 8), c = strength
++  // kVibration: a = where it starts, b = strength, c = frequency in Hz
++  uint8_t a = 0, b = 0, c = 0;
++  // The pull (0-255) at which the game sees the trigger pressed, and below which released: a gun fires where its
++  // trigger gives way, not at the first touch. 0 = the game's own threshold.
++  uint8_t press = 0, release = 0;
++  bool operator==(const Trigger&) const = default;
++};
++
++struct Look {
++  Trigger l2, r2;
++  bool light = false;  // false: the light bar keeps the PS5's colour for that user
++  uint8_t r = 0, g = 0, b = 0;
++  bool operator==(const Look&) const = default;
++};
++
++// One knock for the haptics: a falling tone with some grit in it.
++struct Kick {
++  float from_hz = 90, to_hz = 50;
++  float ms = 60;
++  float level = 0.6f;  // 0 to 1
++  float grit = 0.2f;   // 0 to 1, noise in its first moments
++  float pan = 0.5f;    // 0 the left grip, 1 the right
++};
++
++// The controller of a port. Wanted again every frame: a port nobody sets for a quarter of a second (menus, loading,
++// a pause) goes back to free triggers and its own light.
++void Set(uint32_t port, const Look& look);
++
++// Does nothing when the haptics are off or the controller only has motors.
++void Knock(uint32_t port, const Kick& kick);
++
++// The controller's haptics take the place of the game's own rumble for a moment (it rumbles the same way for every
++// gun).
++bool Haptics(uint32_t port);
++
++// Plays 16-bit mono samples at 48 kHz on the controller's speaker. The samples must stay where they are.
++void Speak(uint32_t port, const int16_t* samples, size_t count, float volume);
++
++// How far the controller turned since the last call, in radians: yaw to the right, pitch upwards. False when it
++// can't tell.
++bool Turned(uint32_t port, float& yaw, float& pitch);
++
++// what the settings allow (ge_dualsense.cpp)
++bool HapticsWanted();
++bool GyroWanted();
++
++}  // namespace reeye::ds

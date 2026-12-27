@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.22
+
+- **Frigate's hostages are freed again.** A hostage keeps its hands up until its captor "no longer exists", which in
+  the original meant the captor died and his body faded out. `ge_keep_bodies` keeps bodies on the floor, so the
+  captor never went away and the hostage never ran off, in solo and co-op alike. Scripts now count a kept body as
+  gone (logged). 0.2.20's change (a freed hostage escapes at its spot in co-op) stays, but it wasn't the cause.
+
 ## 0.2.21
 
 - **R3 no longer crouches.** The game crouched on either stick click, so R3 hit and crouched at once. With `ge_melee`

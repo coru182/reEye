@@ -159,9 +159,12 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
 - **Shared keys** (0x820C14C0, `bondinvCheckHasKeyFlags`): a door's key flags are checked against every co-op
   player's inventory (items at player + 0x1288: type 2 = prop, prop +4, next +0xC; a key obj's type byte +3 is 4 and
   its flags are at obj + 0x80), and logged.
-- **Hats** (`ge_hat_pickup`, also 0x820BDDD8): in co-op, Cross within 120 units of a hat lying free
-  in `g_HatSlots` (0x82F303F0, 10 x 0x80, prop +0x10 with no parent at prop + 0x20) calls
+- **Hats** (`ge_hat_pickup`, also 0x820BDDD8): in co-op, Cross within 120 units of a hat lying free (an obj of type
+  0x11 whose prop, obj + 0x10, has no parent at prop + 0x20) calls
   `hatCreateForChr(player's chr, the hat's model, 0)` (0x820E3EA0) and `objFreePermanently` (0x820E0138) on the floor
-  one. A downed partner in revive reach comes first, and a player already wearing one doesn't take another.
+  one. The hats looked at are `g_HatSlots`' (0x82F303F0, 10 x 0x80, `hatCreateForChr`'s) and those shot off
+  guards (most come from the level's setup), remembered at 0x8212900C (`propobjSetDropped(chr->hat, 4)`). A downed
+  partner in revive reach comes first, and a player already wearing one doesn't take another. Each Cross press that
+  finds no hat logs why.
 - **Players pass through each other** (0x820CDFA4, which replaces GoldenEye-Recomp's online-only hook there); guards
   still collide with every player.

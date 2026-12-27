@@ -1,11 +1,7 @@
 # Changelog
 
-## 0.2.7
+## 0.2.8
 
-- **Dead guards stay on the floor** until the mission ends, in solo and co-op (`ge_keep_bodies`, on by default). The
-  game faded each body out 90 frames after its death animation and freed its chr slot; kept bodies skip that fade. A
-  script's own "fade this guard away" still fades, and when fewer than 4 chr slots are free (reinforcements spawn into
-  them) the oldest kept body fades as before.
 - **Dam's ending in co-op, again.** The ending script checks "is Bond dead" every tick before it waits for Bond on
   the bungee, and leaves for good when the answer is yes. In co-op that was asked about whichever player the script
   had, so a player who went down for a moment (waiting for a revive) ended it, and the jump never started. Scripts now
@@ -16,6 +12,13 @@
   controller's profile too, and only the first controller has one: players 2 to 4 always had style 0 whatever player 1
   used, and the watch's control-style option changed nothing for them. Each now has their own style and on/off
   options, and until they pick one they have player 1's (Look Up/Down, auto-aim, the crosshair, aim control...).
+
+## 0.2.7
+
+- **Dead guards stay on the floor** until the mission ends, in solo and co-op (`ge_keep_bodies`, on by default). The
+  game faded each body out 90 frames after its death animation and freed its chr slot; kept bodies skip that fade. A
+  script's own "fade this guard away" still fades, and when fewer than 4 chr slots are free (reinforcements spawn into
+  them) the oldest kept body fades as before.
 
 ## 0.2.6
 

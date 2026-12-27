@@ -6,6 +6,10 @@
   game faded each body out 90 frames after its death animation and freed its chr slot; kept bodies skip that fade. A
   script's own "fade this guard away" still fades, and when fewer than 4 chr slots are free (reinforcements spawn into
   them) the oldest kept body fades as before.
+- **Player 2's controls match player 1's.** The control style (which stick moves and which looks) is kept in the
+  controller's profile too, and only the first controller has one: players 2 to 4 always had style 0 whatever player 1
+  used, and the watch's control-style option changed nothing for them. Each now has their own style and on/off
+  options, and until they pick one they have player 1's (Look Up/Down, auto-aim, the crosshair, aim control...).
 
 ## 0.2.6
 

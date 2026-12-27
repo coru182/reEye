@@ -104,8 +104,9 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   0x820C2C28 (3, Look Up/Down: Upright), 0x820C2CC0 (4, auto-aim), 0x820C2DF0 (5), 0x820C2E88 (6, crosshair),
   0x820C2D58 (7), 0x820C2F20 (8), 0x820C2FB8 (9), 0x820C3050 (0x12), each with a setter(player, value) 0x58 bytes
   on. Only the first controller has a profile, so for the other players the hooks keep the setters' values and
-  answer the getters' "no profile" return (getter + 0x44) with them: Upright (`ge_look_upright`), auto-aim and the
-  crosshair on until the player picks.
+  answer the getters' "no profile" return (getter + 0x44) with them, player 1's values (bits of the words at profile
+  + 0x298) until the player picks. The control style (profile halfword + 0x31C, bits 8-10; 0 with no profile) is
+  answered the same way at the getter 0x820EB880 and the setter 0x820EB840 for players 2 to 4.
 - **The sky** (0x821181DC): the frame's sky and fog setup reads the current player once (Dam's fog follows height);
   in co-op it reads player 1.
 - **No multiplayer pause menu** (0x8213C158, its tick, with the count in r26).

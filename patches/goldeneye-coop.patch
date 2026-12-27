@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,373 @@
+@@ -310,3 +310,384 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -129,6 +129,17 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +address = 0x820B08F8
 +name = "ge_coop_solo"
 +registers = ["r3"]
++# players 2 to 4 keep their own control style (player 1's until they choose)
++[[midasm_hook]]
++address = 0x820EB880
++name = "ge_coop_style_get"
++registers = ["r3"]
++return_on_true = true
++[[midasm_hook]]
++address = 0x820EB840
++name = "ge_coop_style_set"
++registers = ["r3", "r4"]
++return_on_true = true
 +# each player keeps their own options (Look Up/Down, auto-aim, the crosshair...) when their controller has no profile
 +[[midasm_hook]]
 +address = 0x820C2C28
@@ -389,7 +400,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,751 @@
+@@ -0,0 +1,797 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -628,13 +639,19 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  if (g_players >= 2) r31.s64 = WatchPlayer() >= 0 ? 1 : g_players;
 +}
 +
-+// A player's on/off options (Look Up/Down, auto-aim, aim control, the crosshair, look ahead...) are bits of the
-+// profile on that player's controller: getter(player) reads bit N of it, setter(player, value) writes it. Only the
-+// first controller has a profile in reEye, so for the others the getter gave "off" (Look Up/Down: Reverse, whatever
-+// they chose) and the setter wrote nowhere. Here those players keep their own options.
++// A player's options (Look Up/Down, auto-aim, aim control, the crosshair, look ahead... and the control style) are
++// kept in the profile on that player's controller. Only the first controller has a profile in reEye, so for the
++// others the game gave "off" (Look Up/Down: Reverse) and control style 0, whatever they chose, and their choices
++// were written nowhere. Here players 2 to 4 keep their own, and until they choose they have player 1's.
 +namespace {
 +constexpr int kOptions = 0x13;
++constexpr uint32_t kProfiles = 0x83088228u;   // the 8 profile slots (pointers)
++constexpr uint32_t kProfileOn = 0x54Eu;       // byte: the slot is in use
++constexpr uint32_t kProfilePort = 0x558u;     // its controller port
++constexpr uint32_t kProfileBits = 0x298u;     // the on/off options: bit n of the words from here
++constexpr uint32_t kProfileStyle = 0x31Cu;    // halfword: control style in bits 8-10
 +int8_t g_option[4][kOptions] = {};  // 0 off, 1 on, -1 not chosen yet
++int8_t g_style[4] = {-1, -1, -1, -1};  // control style, -1 not chosen yet
 +bool g_option_init = false;
 +uint32_t g_option_player = 0;  // the player of the getter running now
 +
@@ -646,9 +663,20 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  return g_option[player & 3][n];
 +}
 +
-+// With no choice made: Upright as ge_look_upright says (as the first player's profile gets), auto-aim and the
-+// crosshair on (solo's defaults), the rest off (the game's own answer with no profile).
++// Player 1's profile (the one on the first player's controller), or 0.
++uint32_t FirstProfile(uint8_t* b) {
++  for (uint32_t i = 0; i < 8; ++i) {
++    const uint32_t prof = LD32(b, kProfiles + 4u * i);
++    if (prof && b[prof + kProfileOn] && LD32(b, prof + kProfilePort) == g_ports[0]) return prof;
++  }
++  return 0;
++}
++
++// With no choice made: player 1's, else Upright as ge_look_upright says, auto-aim and the crosshair on (solo's
++// defaults), the rest off (the game's own answer with no profile).
 +int OptionDefault(int n) {
++  uint8_t* b = membase();
++  if (const uint32_t prof = FirstProfile(b)) return (LD32(b, prof + kProfileBits + 4u * uint32_t(n >> 5)) >> (n & 31)) & 1;
 +  switch (n) {
 +    case 3: return REXCVAR_GET(ge_look_upright) ? 1 : 0;
 +    case 4:
@@ -668,7 +696,36 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  if (r3.u32 >= 4) return;
 +  Option(r3.u32, n) = r4.u32 == 1 ? 1 : 0;
 +}
++
++bool OtherPlayer(uint32_t player) { return g_players >= 2 && player >= 1 && player < uint32_t(g_players); }
 +}  // namespace
++
++// 0x820EB880, entry of "player's control style" (r3 = player; 0 with no profile): players 2 to 4 get their own, or
++// player 1's until they choose one in their watch.
++bool ge_coop_style_get(PPCRegister& r3) {
++  if (!OtherPlayer(r3.u32)) return false;
++  int style = g_style[r3.u32];
++  if (style < 0) {
++    uint8_t* b = membase();
++    const uint32_t prof = FirstProfile(b);
++    uint16_t h = 0;
++    if (prof) {
++      std::memcpy(&h, b + prof + kProfileStyle, 2);
++      h = __builtin_bswap16(h);
++    }
++    style = (h >> 8) & 7;
++  }
++  r3.u64 = uint64_t(style);
++  return true;  // return r3
++}
++
++// 0x820EB840, entry of "set the player's control style" (r3 = player, r4 = style): kept here for players 2 to 4.
++bool ge_coop_style_set(PPCRegister& r3, PPCRegister& r4) {
++  if (!OtherPlayer(r3.u32)) return false;
++  g_style[r3.u32] = int8_t(r4.u32 & 7);
++  REXKRNL_INFO("reEye co-op: player {} control style {}", r3.u32 + 1, r4.u32 & 7);
++  return true;
++}
 +
 +// The getters' entries (r3 = player): 0x820C2C28 (option 3, Look Up/Down: Upright), 0x820C2CC0 (4, auto-aim),
 +// 0x820C2DF0 (5), 0x820C2E88 (6, the crosshair), 0x820C2D58 (7), 0x820C2F20 (8), 0x820C2FB8 (9), 0x820C3050 (0x12).

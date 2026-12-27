@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.27
+
+- **Test bots.** Two bots can play the campaign on their own as players 1 and 2, half speedrun, so bugs can be found
+  by watching. They walk, open doors, shoot, use the gadgets, complete each mission's objectives and go on with the
+  next mission. Off by default: start a co-op mission and hold both sticks in (L3 + R3) for a second to turn them on
+  (again: only player 2 is a bot; again: off), or set `ge_bots` in `ge.toml`.
+- What a bot can't do by playing it does by force after a while, and `log.txt` says so (`reEye bots: FORCED`, with the
+  place). Those lines, `GAVE UP` and `objective ... FAILED` are the ones to look at.
+- **A freeze, found by the bots.** Now and then the thread that decodes some sounds never woke up when the game
+  started, and the game hung for good at the first sound that needed it (at the end of a mission, for example). A
+  thread's start could miss its own wake-up call.
+- **Surface 2 in co-op, found by the bots.** The helicopter's objective failed as soon as a player took a remote mine
+  out: the script took the mine in that player's hand for one thrown on the ground.
+- **Bunker 1's Boris in co-op, found by the bots.** Guards and allies only noticed the nearest player's aim, so with
+  the partner a bit closer Boris ignored the one aiming at him and stood still. Now any player's aim counts.
+
 ## 0.2.26
 
 - **Gadgets in other missions.** The bomb defuser's bug (a script that looks at one player's hands) was in every

@@ -46,6 +46,9 @@ Co-op settings (Help & Options) rewrites the file when you change something ther
   ge_friendly_fire = true       co-op players' shots hurt each other (default); false = they don't
   ge_hat_pickup = true          in co-op, Cross next to a hat shot off a guard puts it on (default); false = off
   ge_coop_players = 4           the most players in a co-op mission (2 to 4)
+  ge_bots = 0                  test bots that play the campaign: 1 = players 1 and 2, 2 = only player 2, 0 = off
+                               (or hold both sticks in, L3 + R3, for a second in a mission)
+  ge_bots_stage = -1           the mission they start by themselves, 1 (Dam) to 20 (Egypt); -1 = none
   ge_melee = true               R3 hits with the gun in your hand (default); false = R3 crouches as before
   ge_remaster_water = true      Frigate's sea drawn with the classic water in the remastered graphics (default)
   ge_coop_vertical = false      two-player co-op split side by side (true) or top and bottom (false, default)

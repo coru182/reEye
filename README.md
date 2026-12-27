@@ -179,7 +179,7 @@ The app's `README.txt` has the same list.
 | `/data/homebrew/PPSA99070/` | The app |
 | `/data/reeye/game/` | The game's files (yours) |
 | `/data/reeye/ge.toml` | Settings |
-| `/data/reeye/user/` | Saves, and compiled shaders in `cache/` (safe to delete) |
+| `/data/reeye/user/` | Saves, their copies in `save-backups/`, and compiled shaders in `cache/` (safe to delete: `cache/` only) |
 | `/data/reeye/log.txt` | The log. It grows with every start: delete it now and then |
 | `/data/reeye/crash.txt` | Written if the app aborts |
 

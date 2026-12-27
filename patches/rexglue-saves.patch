@@ -1,0 +1,318 @@
+A saved game is never replaced by an empty one (reEye: a crash wiped one).
+
+- ContentManager::ListContent took X_ERROR_FILE_NOT_FOUND for a success (XSUCCEEDED only looks at the top two bits), so
+  a save whose header file was missing or broken was listed as uninitialized memory. The game didn't find its save and
+  wrote a new one over it at once. Such a save is now listed by its folder's name.
+- A game replaces a save by deleting it and writing it again. The save is now copied to save-backups/ first, and put
+  back at the next start if the write never finished.
+
+diff --git a/include/rex/system/xam/content_manager.h b/include/rex/system/xam/content_manager.h
+index 0890be5..96b7f8c 100644
+--- a/include/rex/system/xam/content_manager.h
++++ b/include/rex/system/xam/content_manager.h
+@@ -152,6 +152,11 @@ class ContentManager {
+   std::unique_ptr<ContentPackage> ResolvePackage(const std::string_view root_name, uint64_t xuid,
+                                                  const XCONTENT_AGGREGATE_DATA& data);
+ 
++  // reEye: copies of the saved games, for a crash while one is replaced (content_manager.cpp)
++  void BackUpSave(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data);
++  void ForgetSave(const XCONTENT_AGGREGATE_DATA& data);
++  void RestoreLostSaves(uint64_t xuid, uint32_t title_id);
++
+   bool ContentExists(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data);
+   X_RESULT CreateContent(const std::string_view root_name, uint64_t xuid,
+                          const XCONTENT_AGGREGATE_DATA& data);
+@@ -199,6 +204,8 @@ class ContentManager {
+ 
+   KernelState* kernel_state_;
+   std::filesystem::path root_path_;
++  std::vector<std::filesystem::path> saves_kept_;  // the ones this session has a dated copy of
++  bool saves_checked_ = false;
+ 
+   // TODO(benvanik): remove use of global lock, it's bad here!
+   rex::thread::global_critical_region global_critical_region_;
+diff --git a/src/kernel/xam/xam_content.cpp b/src/kernel/xam/xam_content.cpp
+index 1b410b2..dc29c7d 100644
+--- a/src/kernel/xam/xam_content.cpp
++++ b/src/kernel/xam/xam_content.cpp
+@@ -161,6 +161,7 @@ u32 xeXamContentCreate(u32 user_index, mapped_string root_name, mapped_void cont
+         // Games may reuse the same root without explicitly closing.
+         content_manager->CloseContent(root_name);
+         if (content_manager->ContentExists(xuid, content_data)) {
++          content_manager->BackUpSave(xuid, content_data);  // reEye: until the new one is written
+           content_manager->DeleteContent(xuid, content_data);
+         }
+         // Check filesystem state after deletion attempt to decide
+@@ -193,6 +194,7 @@ u32 xeXamContentCreate(u32 user_index, mapped_string root_name, mapped_void cont
+           result = X_ERROR_PATH_NOT_FOUND;
+         } else {
+           content_manager->CloseContent(root_name);
++          content_manager->BackUpSave(xuid, content_data);  // reEye: until the new one is written
+           content_manager->DeleteContent(xuid, content_data);
+           if (content_manager->ContentExists(xuid, content_data)) {
+             disposition = kDispositionState::Open;
+@@ -387,6 +389,7 @@ u32 XamContentDelete_entry(u32 user_index, mapped_void content_data_ptr,
+   XCONTENT_AGGREGATE_DATA content_data = *content_data_ptr.as<XCONTENT_DATA*>();
+ 
+   auto result = REX_KERNEL_STATE()->content_manager()->DeleteContent(xuid, content_data);
++  REX_KERNEL_STATE()->content_manager()->ForgetSave(content_data);  // reEye: this one is meant to be gone
+ 
+   if (overlapped_ptr) {
+     REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(), result);
+@@ -403,6 +406,7 @@ u32 XamContentDeleteInternal_entry(mapped_void content_data_ptr, mapped_void ove
+   XCONTENT_AGGREGATE_DATA content_data = *content_data_ptr.as<XCONTENT_AGGREGATE_DATA*>();
+ 
+   auto result = REX_KERNEL_STATE()->content_manager()->DeleteContent(xuid, content_data);
++  REX_KERNEL_STATE()->content_manager()->ForgetSave(content_data);  // reEye: this one is meant to be gone
+ 
+   if (overlapped_ptr) {
+     REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(), result);
+diff --git a/src/system/xam/content_manager.cpp b/src/system/xam/content_manager.cpp
+index 1ca9457..a488e31 100644
+--- a/src/system/xam/content_manager.cpp
++++ b/src/system/xam/content_manager.cpp
+@@ -9,8 +9,10 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <algorithm>
+ #include <array>
+ #include <cstring>
++#include <ctime>
+ #include <queue>
+ #include <string>
+ 
+@@ -19,6 +21,7 @@
+ #include <rex/filesystem.h>
+ #include <rex/filesystem/devices/host_path_device.h>
+ #include <rex/filesystem/devices/stfs_container_device.h>
++#include <rex/logging.h>
+ #include <rex/string.h>
+ #include <rex/system/kernel_state.h>
+ #include <rex/system/xam/content_device.h>
+@@ -145,6 +148,10 @@ std::vector<XCONTENT_AGGREGATE_DATA> ContentManager::ListContent(uint32_t device
+     title_id = kernel_state_->title_id();
+   }
+ 
++  if (content_type == XContentType::kSavedGame) {
++    RestoreLostSaves(xuid, title_id);
++  }
++
+   // Search path:
+   // content_root/xuid/title_id/type_name/*
+   auto package_root = ResolvePackageRoot(xuid, content_type, title_id);
+@@ -156,10 +163,17 @@ std::vector<XCONTENT_AGGREGATE_DATA> ContentManager::ListContent(uint32_t device
+     }
+ 
+     XCONTENT_AGGREGATE_DATA content_data;
+-    if (XSUCCEEDED(ReadContentHeaderFile(rex::path_to_utf8(file_info.name), xuid, title_id,
+-                                         content_type, content_data))) {
++    // reEye: not XSUCCEEDED: X_ERROR_FILE_NOT_FOUND passes it, and a save without its header file (or with a broken one)
++    // was then listed as uninitialized memory. The game didn't find its save, and started a new one over it.
++    const std::string package_name = rex::path_to_utf8(file_info.name);
++    if (ReadContentHeaderFile(package_name, xuid, title_id, content_type, content_data) == X_ERROR_SUCCESS &&
++        content_data.content_type == content_type && content_data.device_id == device_id &&
++        content_data.file_name() == package_name) {
+       result.emplace_back(std::move(content_data));
+     } else {
++      if (content_type == XContentType::kSavedGame) {
++        REXSYS_WARN("The saved game {} has no usable header file: listed by its folder's name", package_name);
++      }
+       content_data.device_id = device_id;
+       content_data.content_type = content_type;
+       content_data.set_display_name(rex::path_to_utf16(file_info.name));
+@@ -183,6 +197,194 @@ std::unique_ptr<ContentPackage> ContentManager::ResolvePackage(
+   return package;
+ }
+ 
++// reEye: a game replaces a saved game by deleting it and writing it again. A crash (or a freeze the player closes)
++// between the two leaves no save, and the game then starts one from nothing over it. So the save is copied to
++// content_root/save-backups/title_id/ before it is deleted:
++//   <name>.last                 the newest one, put back at the next start if the save is missing or empty
++//   <name>.<date and time>      what the save was when a session first changed it, the newest kSaveSnapshots of them,
++//                               for putting back by hand
++// Each copy is a folder with the package's files, and its header file as kSaveHeaderCopyName.
++namespace {
++constexpr const char* kSaveBackupDirName = "save-backups";
++constexpr const char* kSaveHeaderCopyName = "__header";
++constexpr size_t kSaveSnapshots = 20;
++
++// the thumbnail alone isn't a save, and a file just created is empty
++bool HasSaveData(const std::filesystem::path& package_path) {
++  std::error_code ec;
++  for (const auto& entry : std::filesystem::directory_iterator(package_path, ec)) {
++    std::error_code entry_ec;
++    if (entry.is_regular_file(entry_ec) && entry.path().filename() != kThumbnailFileName &&
++        entry.path().filename() != kSaveHeaderCopyName && entry.file_size(entry_ec) > 0 && !entry_ec) {
++      return true;
++    }
++  }
++  return false;
++}
++
++bool ReadWholeFile(const std::filesystem::path& path, std::vector<uint8_t>& out) {
++  auto file = rex::filesystem::OpenFile(path, "rb");
++  if (!file) {
++    return false;
++  }
++  out.clear();
++  uint8_t buffer[4096];
++  size_t count;
++  while ((count = fread(buffer, 1, sizeof(buffer), file)) > 0) {
++    out.insert(out.end(), buffer, buffer + count);
++  }
++  const bool ok = !ferror(file);
++  fclose(file);
++  return ok;
++}
++
++bool WriteWholeFile(const std::filesystem::path& path, const std::vector<uint8_t>& data) {
++  auto file = rex::filesystem::OpenFile(path, "wb");
++  if (!file) {
++    return false;
++  }
++  const bool ok = fwrite(data.data(), 1, data.size(), file) == data.size();
++  return fclose(file) == 0 && ok;
++}
++
++// saved games are flat folders of small files
++void RemovePackage(const std::filesystem::path& path) {
++  std::error_code ec;
++  std::vector<std::filesystem::path> files;
++  for (const auto& entry : std::filesystem::directory_iterator(path, ec)) {
++    files.push_back(entry.path());
++  }
++  for (const auto& file : files) {
++    std::filesystem::remove(file, ec);
++  }
++  std::filesystem::remove(path, ec);
++}
++
++bool CopyPackage(const std::filesystem::path& from, const std::filesystem::path& to) {
++  std::error_code ec;
++  std::filesystem::create_directories(to, ec);
++  std::vector<uint8_t> data;
++  for (const auto& entry : std::filesystem::directory_iterator(from, ec)) {
++    std::error_code entry_ec;
++    if (entry.is_regular_file(entry_ec) && entry.path().filename() != kSaveHeaderCopyName &&
++        !(ReadWholeFile(entry.path(), data) && WriteWholeFile(to / entry.path().filename(), data))) {
++      return false;
++    }
++  }
++  return !ec;
++}
++
++bool SameSaveData(const std::filesystem::path& a, const std::filesystem::path& b) {
++  std::error_code ec;
++  std::vector<uint8_t> data_a, data_b;
++  for (const auto& entry : std::filesystem::directory_iterator(a, ec)) {
++    if (entry.path().filename() != kThumbnailFileName &&
++        !(ReadWholeFile(entry.path(), data_a) && ReadWholeFile(b / entry.path().filename(), data_b) &&
++          data_a == data_b)) {
++      return false;
++    }
++  }
++  return !ec;
++}
++}  // namespace
++
++void ContentManager::BackUpSave(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data) {
++  if (data.content_type != XContentType::kSavedGame) {
++    return;
++  }
++  const auto package_path = ResolvePackagePath(xuid, data);
++  if (!HasSaveData(package_path)) {
++    return;
++  }
++  const uint64_t used_xuid = (data.xuid != uint64_t(-1) && data.xuid != 0) ? uint64_t(data.xuid) : xuid;
++  const auto header_path =
++      ResolvePackageHeaderPath(data.file_name(), used_xuid, data.title_id, data.content_type);
++  const std::string name = data.file_name();
++  const auto root = root_path_ / kSaveBackupDirName / fmt::format("{:08X}", kernel_state_->title_id());
++
++  auto copy_to = [&](const std::filesystem::path& to) {
++    // written under another name first, so that a copy with its own name is always whole
++    auto partial = to;
++    partial += ".part";
++    RemovePackage(partial);
++    std::vector<uint8_t> header;
++    if (!CopyPackage(package_path, partial) ||
++        (ReadWholeFile(header_path, header) && !WriteWholeFile(partial / kSaveHeaderCopyName, header))) {
++      REXSYS_ERROR("Could not back up the saved game to {}", rex::path_to_utf8(to));
++      return;
++    }
++    RemovePackage(to);
++    std::error_code ec;
++    std::filesystem::rename(partial, to, ec);
++    if (ec) {
++      REXSYS_ERROR("Could not back up the saved game to {}: {}", rex::path_to_utf8(to), ec.message());
++    }
++  };
++
++  if (std::find(saves_kept_.begin(), saves_kept_.end(), package_path) == saves_kept_.end()) {
++    saves_kept_.push_back(package_path);
++    std::vector<std::filesystem::path> snapshots;
++    std::error_code ec;
++    for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
++      const std::string entry_name = rex::path_to_utf8(entry.path().filename());
++      if (entry_name.rfind(name + ".2", 0) == 0 && !entry_name.ends_with(".part")) {
++        snapshots.push_back(entry.path());
++      }
++    }
++    std::sort(snapshots.begin(), snapshots.end());  // the names are dates
++    if (snapshots.empty() || !SameSaveData(package_path, snapshots.back())) {
++      const std::time_t now = std::time(nullptr);
++      char date[32] = "";
++      if (const std::tm* local = std::localtime(&now)) {
++        std::strftime(date, sizeof(date), "%Y-%m-%d_%H-%M-%S", local);
++      }
++      copy_to(root / rex::to_path(name + "." + date));
++      for (size_t i = 0; i + kSaveSnapshots <= snapshots.size(); ++i) {
++        RemovePackage(snapshots[i]);
++      }
++    }
++  }
++  copy_to(root / rex::to_path(name + ".last"));
++}
++
++void ContentManager::ForgetSave(const XCONTENT_AGGREGATE_DATA& data) {
++  if (data.content_type == XContentType::kSavedGame) {
++    RemovePackage(root_path_ / kSaveBackupDirName / fmt::format("{:08X}", kernel_state_->title_id()) /
++                  rex::to_path(data.file_name() + ".last"));
++  }
++}
++
++void ContentManager::RestoreLostSaves(uint64_t xuid, uint32_t title_id) {
++  // once: later on, a missing save is one the game is writing
++  if (saves_checked_) {
++    return;
++  }
++  saves_checked_ = true;
++  std::error_code ec;
++  for (const auto& entry : std::filesystem::directory_iterator(
++           root_path_ / kSaveBackupDirName / fmt::format("{:08X}", title_id), ec)) {
++    std::string name = rex::path_to_utf8(entry.path().filename());
++    if (!name.ends_with(".last") || !HasSaveData(entry.path())) {
++      continue;
++    }
++    name.resize(name.size() - 5);
++    const auto package_path = ResolvePackageRoot(xuid, XContentType::kSavedGame, title_id) / rex::to_path(name);
++    if (HasSaveData(package_path)) {
++      continue;
++    }
++    const auto header_path = ResolvePackageHeaderPath(name, xuid, title_id, XContentType::kSavedGame);
++    std::error_code restore_ec;
++    std::filesystem::create_directories(header_path.parent_path(), restore_ec);
++    std::vector<uint8_t> header;
++    if (CopyPackage(entry.path(), package_path) &&
++        (!ReadWholeFile(entry.path() / kSaveHeaderCopyName, header) || WriteWholeFile(header_path, header))) {
++      REXSYS_WARN("The saved game {} was lost while it was being written: put back from its backup", name);
++    } else {
++      REXSYS_ERROR("The saved game {} was lost, and its backup could not be put back", name);
++    }
++  }
++}
++
+ bool ContentManager::ContentExists(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data) {
+   auto path = ResolvePackagePath(xuid, data);
+   return std::filesystem::exists(path);

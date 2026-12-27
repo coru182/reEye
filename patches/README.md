@@ -121,6 +121,10 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   player in the pad's room counts. That player becomes the current one for the rest of the chr's tick, and the chr's
   script follows them for 30 s (`ge_coop_guard_pre`), so a scripted sequence such as Dam's bungee jump is about the
   player who got there.
+- **Dead guards stay** (`ge_keep_bodies`): chrlvTickDie's call to chrlvActorFadeAway (0x8212AD34) marks the guard;
+  chrlvTickDead (0x82123C20, the 90-frame fade that frees the slot) is skipped for marked guards, unless fewer than
+  4 of `g_ChrSlots` (0x830612F4, count 0x830612F8, 0x2A4 each, free when ->model at +0x1C is 0) are free, when the
+  oldest one fades. The AI command's fade (0x8212B928) is unchanged.
 - **Down and back** (0x820BF668 in `mp_respawn_handler`, 0x820BFC3C, 0x820BFD2C): a dead player waits as in
   multiplayer, but comes back only when a live partner has stood within 200 units of the body for 150 frames (in
   place of multiplayer's button press), next to a partner. `g_isBondKIA` is cleared while a partner stands; the

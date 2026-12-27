@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,363 @@
+@@ -310,3 +310,373 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -356,6 +356,16 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +address = 0x82127668
 +name = "ge_coop_room"
 +registers = ["r10", "r11", "r30"]
++# dead guards stay on the floor (ge_keep_bodies)
++[[midasm_hook]]
++address = 0x8212AD34
++name = "ge_body_died"
++registers = ["r30"]
++[[midasm_hook]]
++address = 0x82123C20
++name = "ge_body_dead_tick"
++registers = ["r3"]
++return_on_true = true
 +# a dead co-op player comes back only when a partner revives them
 +[[midasm_hook]]
 +address = 0x820BFC24
@@ -379,7 +389,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,698 @@
+@@ -0,0 +1,751 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -402,6 +412,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +#include <cstdint>
 +#include <cstdio>
 +#include <cstring>
++#include <deque>
 +
 +#include "ge_init.h"  // PPCRegister/PPCContext + generated function decls
 +#include <rex/cvar.h>
@@ -416,6 +427,8 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +REXCVAR_DEFINE_BOOL(ge_coop, true, "Co-op",
 +                    "Solo missions in split screen, one player per controller that is on when the mission starts");
 +REXCVAR_DECLARE(bool, ge_look_upright);  // ge_hooks.cpp: Look Up/Down starts on Upright
++REXCVAR_DEFINE_BOOL(ge_keep_bodies, true, "Gameplay",
++                    "Dead guards stay on the floor until the mission ends (solo and co-op), instead of fading out");
 +REXCVAR_DEFINE_INT32(ge_coop_players, 4, "Co-op", "The most players in a co-op mission (2 to 4)");
 +// ge_coop is the choice the difficulty menu starts with; Triangle on that menu changes it until the game closes.
 +
@@ -460,6 +473,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +int g_tick_player = -1;       // the player of that view
 +bool g_tick_held = false;     // g_ClockTimer is zeroed for this guard tick
 +uint32_t g_tick_clock = 0;    // and its value
++std::deque<uint32_t> g_corpses;  // dead guards kept on the floor (ge_keep_bodies), oldest first
 +uint32_t g_revive[4] = {};    // a dead player's revive progress, in frames
 +bool g_down_told[4] = {};     // their partners were told they are down
 +// A chr whose script found a player in a room ("if Bond is in the room with pad"): its script follows that player
@@ -543,6 +557,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  const uint32_t stage = LD32(b, kStageNum);
 +  const int was = g_players;
 +  g_players = 0;
++  g_corpses.clear();
 +  g_in_guard = false;
 +  g_guard_saved = -1;
 +  g_tick_frame = ~0u;
@@ -841,6 +856,54 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  if (g_players < 2) return;
 +  const uint32_t p = Player(membase(), 0);
 +  if (p) r11.u64 = p;
++}
++
++// Dead guards stay (ge_keep_bodies). When a guard's death animation ends, chrlvTickDie (0x8212AD34) calls
++// chrlvActorFadeAway: ACT_DEAD, whose tick (chrlvTickDead, 0x82123C20) fades the body out over 90 frames and frees
++// its chr slot. Bodies of guards that died are kept in ACT_DEAD without that fade; a script's "fade this guard away"
++// (0x8212B928) still fades. The chr slots are few (the level's guards and some spares, which reinforcements spawn
++// into), so when fewer than kFreeSlots are free the oldest kept body fades as before.
++namespace {
++constexpr uint32_t kChrSlots = 0x830612F4u;  // g_ChrSlots (0x2A4 bytes each)
++constexpr uint32_t kChrCount = 0x830612F8u;  // their number (get_numguards)
++constexpr uint32_t kChrSize = 0x2A4u;
++constexpr uint32_t kChrModel = 0x1Cu;        // ->model (0 = a free slot)
++constexpr int kFreeSlots = 4;
++
++int FreeChrSlots(uint8_t* b) {
++  const uint32_t slots = LD32(b, kChrSlots);
++  const uint32_t n = LD32(b, kChrCount);
++  if (!slots || n > 512) return kFreeSlots;
++  int free = 0;
++  for (uint32_t i = 0; i < n; ++i) free += LD32(b, slots + i * kChrSize + kChrModel) == 0 ? 1 : 0;
++  return free;
++}
++}  // namespace
++
++// 0x8212AD34, before chrlvActorFadeAway(r30 = chr) at the end of a guard's death.
++void ge_body_died(PPCRegister& r30) {
++  if (!REXCVAR_GET(ge_keep_bodies) || !r30.u32) return;
++  for (uint32_t c : g_corpses)
++    if (c == r30.u32) return;
++  g_corpses.push_back(r30.u32);
++}
++
++// 0x82123C20, chrlvTickDead(r3 = chr): true skips it (no fade) for a kept body.
++bool ge_body_dead_tick(PPCRegister& r3) {
++  if (g_corpses.empty()) return false;
++  bool kept = false;
++  for (uint32_t c : g_corpses) kept = kept || c == r3.u32;
++  if (!kept) return false;
++  if (!REXCVAR_GET(ge_keep_bodies) || (g_corpses.front() == r3.u32 && FreeChrSlots(membase()) < kFreeSlots)) {
++    for (auto it = g_corpses.begin(); it != g_corpses.end(); ++it) {
++      if (*it == r3.u32) {
++        g_corpses.erase(it);
++        break;
++      }
++    }
++    return false;  // fades out, freeing its slot
++  }
++  return true;
 +}
 +
 +// 0x820CA110, entry of "player -> controller port": in a solo mode it gives every player the starting controller.

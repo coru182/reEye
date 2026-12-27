@@ -108,8 +108,7 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
 - **Co-op or one player**: the main menu (`sub_820F7968`, entry 0) reads CO-OP MISSION in place of SELECT MISSION
   (0x820F7B0C) and a hint saying the choice (0x820F7C84); the difficulty menu gets a line before "DIFFICULTY:"
   (0x820F8098). The menus' text is UTF-16BE; the new text goes in system-heap buffers. Triangle on any controller
-  changes the choice; it starts on co-op when two or more controllers are on (`ge_coop`, on) and on one player with one, and starts over when that count changes. In co-op, Square there turns friendly fire on or
-  off (`ge_friendly_fire`, on): off, `record_damage_kills` (0x820BED38) ignores a partner's hits (shooter r6 is
+  changes the choice; it starts on co-op when two or more controllers are on (`ge_coop`, on) and on one player with one, and starts over when that count changes. Friendly fire (`ge_friendly_fire`, on): off, `record_damage_kills` (0x820BED38) ignores a partner's hits (shooter r6 is
   their player number, -1 for guards).
 - **No RETURN TO ARCADE** (the main menu's entry 7, `XLaunchNewImage("XLNI_DASH_ARCADE")`, crashed): hidden at its
   "shown" checks, 0x820F7A24 in the constructor and 0x820F76BC / 0x820F7734 in the highlight's moves.
@@ -204,5 +203,13 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   "deposit" objectives (`get_status_of_objective` 0x820CC0D0) and the scripts' "if Bond collected the object"
   (0x82133160, Runway's plane and its key). In co-op it answers whether any player's inventory holds the prop, and
   logs who carries it.
+- **Co-op settings** (Help & Options, menu 0x21: draw 0x820FDD50, interface 0x820F1248): the list's 5 entries (lang
+  ids at 0x8272C344, BACK = 0x9D66 last) become 6 (0x820FDE98, the draw loop's end), CO-OP SETTINGS before BACK; the
+  6th's text replaces BACK's id after `langGet` (0x820FDDA0/0x820FDDA4). The crosshair's pick (0x8272C358, entry 4
+  for anything below the 4th) is corrected for the 6th from its y (0x8272B380) at 0x820F134C, where Cross and Circle
+  are known; that hook also runs the settings page (the same list, other words) and jumps past the game's own handling
+  (0x820F14C4). A change sets the cvar and `SaveConfig`s `ge.toml` (the executable's folder, `/data/reeye` on the PS5).
+- **The split** (0x82103434): the two-player layout (1 top and bottom, 2 side by side, from the profile's
+  multiplayer option 0xF) is `ge_coop_vertical`'s in co-op.
 - **Players pass through each other** (0x820CDFA4, which replaces GoldenEye-Recomp's online-only hook there); guards
   still collide with every player.

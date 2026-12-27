@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,468 @@
+@@ -310,3 +310,491 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -481,10 +481,33 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +name = "ge_coop_has_prop"
 +registers = ["r3"]
 +return_on_true = true
++# Help & Options gets CO-OP SETTINGS (a sixth entry) and its page
++[[midasm_hook]]
++address = 0x820FDDA0
++name = "ge_help_lang"
++registers = ["r3", "r29"]
++[[midasm_hook]]
++address = 0x820FDDA4
++name = "ge_help_text"
++registers = ["r3", "r29"]
++[[midasm_hook]]
++address = 0x820FDE98
++name = "ge_help_count"
++registers = ["r11"]
++[[midasm_hook]]
++address = 0x820F134C
++name = "ge_help_input"
++registers = ["r3", "r31"]
++jump_address_on_true = 0x820F14C4
++# two-player co-op: the split from ge_coop_vertical
++[[midasm_hook]]
++address = 0x82103434
++name = "ge_coop_split"
++registers = ["r11"]
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,1382 @@
+@@ -0,0 +1,1495 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -517,6 +540,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +
 +#include "ge_init.h"  // PPCRegister/PPCContext + generated function decls
 +#include <rex/cvar.h>
++#include <rex/filesystem.h>
 +#include <rex/hook.h>
 +#include <rex/input/input_system.h>
 +#include <rex/logging.h>
@@ -535,8 +559,12 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +REXCVAR_DEFINE_BOOL(ge_friendly_fire, true, "Co-op", "Co-op players' shots and explosions hurt each other");
 +REXCVAR_DEFINE_BOOL(ge_hat_pickup, true, "Co-op",
 +                    "In co-op, Cross next to a hat shot off a guard puts it on (your partner sees it)");
-+// ge_coop and ge_friendly_fire are the choices the menus start with; Triangle and Square there change them until the
-+// game closes.
++REXCVAR_DEFINE_BOOL(ge_coop_vertical, false, "Co-op",
++                    "Two-player co-op splits the screen side by side (true) or top and bottom (false)");
++REXCVAR_DEFINE_INT32(ge_coop_revive_frames, 150, "Co-op",
++                     "How long a partner holds Cross to revive a downed player, in frames (60 a second)");
++// ge_coop is the choice the menus start with; Triangle there changes it until the game closes. Friendly fire, the
++// split, the revive time, hats and bodies are also on Help & Options > Co-op settings, which saves them to ge.toml.
 +
 +namespace {
 +using rex::X_RESULT;
@@ -559,7 +587,6 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +constexpr int kWatchOpen = 5;                  // WATCH_ANIMATION_0x5: the watch menu is up (the game is paused)
 +constexpr int kWatchClosing = 0xC;             // WATCH_ANIMATION_0xc: closing it (still paused)
 +constexpr float kReviveReach = 200.f;          // how near a partner stands to revive (about 2 m)
-+constexpr uint32_t kReviveFrames = 150;        // and for how long (2.5 s of game time at 60 frames a second)
 +
 +// player struct
 +constexpr uint32_t kOffProp = 0x1ACu;      // ->prop
@@ -576,7 +603,6 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +bool g_in_guard = false;     // inside a guard's tick
 +int g_guard_saved = -1;      // the current player before it
 +int g_menu_coop = -1;        // the difficulty menu's choice: 1 co-op, 0 one player, -1 not changed (ge_coop)
-+int g_menu_ff = -1;          // the menus' friendly fire choice: 1 on, 0 off, -1 not changed (ge_friendly_fire)
 +uint32_t g_tick_frame = ~0u;  // the g_GlobalTimer of the frame whose first view ticks the guards
 +int g_tick_player = -1;       // the player of that view
 +bool g_tick_held = false;     // g_ClockTimer is zeroed for this guard tick
@@ -697,7 +723,12 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  }
 +  return g_menu_coop >= 0 ? g_menu_coop != 0 : REXCVAR_GET(ge_coop) && n >= 2;
 +}
-+bool FriendlyFire() { return g_menu_ff >= 0 ? g_menu_ff != 0 : REXCVAR_GET(ge_friendly_fire); }
++bool FriendlyFire() { return REXCVAR_GET(ge_friendly_fire); }
++// how long a revive takes (ge_coop_revive_frames, 2.5 s by default)
++uint32_t ReviveFrames() {
++  const int f = REXCVAR_GET(ge_coop_revive_frames);
++  return uint32_t(f < 15 ? 15 : f > 1200 ? 1200 : f);
++}
 +
 +// Controllers that are on, the most a co-op mission takes.
 +int PortsOn() {
@@ -1010,23 +1041,18 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  return buffer;
 +}
 +
-+// On a menu that shows the choices, Triangle (any controller) switches co-op and one player, and in co-op Square
-+// turns friendly fire on or off.
++// On a menu that shows the choice, Triangle (any controller) switches co-op and one player.
 +void MenuToggle() {
 +  if (ButtonPressed(rex::input::X_INPUT_GAMEPAD_Y)) {
 +    g_menu_coop = CoopChosen() ? 0 : 1;
 +    REXKRNL_INFO("reEye co-op: menu choice {}", g_menu_coop ? "co-op" : "one player");
-+  }
-+  if (ButtonPressed(rex::input::X_INPUT_GAMEPAD_X) && CoopChosen()) {
-+    g_menu_ff = FriendlyFire() ? 0 : 1;
-+    REXKRNL_INFO("reEye co-op: friendly fire {}", g_menu_ff ? "on" : "off");
 +  }
 +}
 +
 +// The choices in words, for the menus.
 +void ChoiceLine(char* line, size_t size) {
 +  const int n = PortsOn();
-+  const char* ff = FriendlyFire() ? "\nFriendly fire on. Square: off." : "\nFriendly fire off. Square: on.";
++  const char* ff = "\nMore in Help & Options: Co-op settings.";
 +  if (!CoopChosen()) {
 +    std::snprintf(line, size, "One player. Triangle: split screen.");
 +  } else if (n >= 2) {
@@ -1431,7 +1457,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +// The revive's progress as a bar of kBarCells: filled "I", empty "-" (letters the HUD fonts have).
 +constexpr int kBarCells = 20;
 +int ReviveCells(uint32_t frames) {
-+  return frames >= kReviveFrames ? kBarCells : int(frames * kBarCells / kReviveFrames);
++  return frames >= ReviveFrames() ? kBarCells : int(frames * kBarCells / ReviveFrames());
 +}
 +void ReviveBar(char* out, uint32_t frames) {
 +  const int cells = ReviveCells(frames);
@@ -1484,7 +1510,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +    return;
 +  }
 +  g_revive[me] += LD32(b, kClockTimer);
-+  if (g_revive[me] < kReviveFrames) {
++  if (g_revive[me] < ReviveFrames()) {
 +    static int was_cells[4] = {-1, -1, -1, -1};
 +    const int cells = ReviveCells(g_revive[me]);
 +    if (g_revive_step[me] != 2 || cells != was_cells[me]) {
@@ -1866,4 +1892,114 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +    }
 +  }
 +  sub_820B3E90(*ctx, b);
++}
++
++// Help & Options > Co-op settings. Help & Options (menu 0x21) draws 5 entries (lang ids at 0x8272C344: four pages and
++// BACK) at 0x820FDD50 and picks the one under the menus' crosshair at 0x820F1248. It now has 6: CO-OP SETTINGS before
++// BACK. Its page is the same list with the co-op settings in it; Cross on one changes it and saves ge.toml.
++namespace {
++constexpr uint32_t kHelpIndex = 0x8272C358u;  // the highlighted entry (-1 none)
++constexpr uint32_t kHelpTop = 0x8272C35Cu;    // the first entry's y, then the spacing (floats)
++constexpr uint32_t kCursorY = 0x8272B380u;    // the menus' crosshair, y
++constexpr uint32_t kCursorOff = 0x82F60FA8u;  // the crosshair is on the screen's corner "back" spot, not the list
++constexpr uint32_t kLangBack = 0x9D66u;       // the list's last entry, BACK
++constexpr int kHelpCoop = 4;                  // CO-OP SETTINGS
++constexpr int kHelpBack = 5;                  // BACK, one down
++constexpr int kSettings = 5;                  // settings on the page, BACK after them
++bool g_coop_page = false;                     // the co-op settings page is up
++
++constexpr int kReviveChoices[] = {60, 150, 300};
++
++std::string SettingText(int i) {
++  switch (i) {
++    case 0: return std::string("FRIENDLY FIRE: ") + (REXCVAR_GET(ge_friendly_fire) ? "ON" : "OFF");
++    case 1: return std::string("SPLIT SCREEN: ") + (REXCVAR_GET(ge_coop_vertical) ? "SIDE BY SIDE" : "TOP AND BOTTOM");
++    case 2: {
++      const uint32_t f = ReviveFrames();
++      return f <= 60 ? "REVIVE: FAST (1 SECOND)" : f <= 150 ? "REVIVE: NORMAL (2.5 SECONDS)" : "REVIVE: SLOW (5 SECONDS)";
++    }
++    case 3: return std::string("PICK UP HATS: ") + (REXCVAR_GET(ge_hat_pickup) ? "ON" : "OFF");
++    case 4: return std::string("KEEP DEAD GUARDS: ") + (REXCVAR_GET(ge_keep_bodies) ? "ON" : "OFF");
++  }
++  return "";
++}
++
++void SaveSettings() {
++  const auto path = rex::filesystem::GetExecutableFolder() / "ge.toml";
++  rex::cvar::SaveConfig(path);
++  REXKRNL_INFO("reEye co-op: settings saved to {}", path.string());
++}
++
++void ChangeSetting(int i) {
++  switch (i) {
++    case 0: rex::cvar::SetFlagByName("ge_friendly_fire", REXCVAR_GET(ge_friendly_fire) ? "false" : "true"); break;
++    case 1: rex::cvar::SetFlagByName("ge_coop_vertical", REXCVAR_GET(ge_coop_vertical) ? "false" : "true"); break;
++    case 2: {
++      const uint32_t f = ReviveFrames();
++      const int next = f < 150 ? 150 : f < 300 ? 300 : 60;
++      rex::cvar::SetFlagByName("ge_coop_revive_frames", std::to_string(next));
++      break;
++    }
++    case 3: rex::cvar::SetFlagByName("ge_hat_pickup", REXCVAR_GET(ge_hat_pickup) ? "false" : "true"); break;
++    case 4: rex::cvar::SetFlagByName("ge_keep_bodies", REXCVAR_GET(ge_keep_bodies) ? "false" : "true"); break;
++    default: return;
++  }
++  REXKRNL_INFO("reEye co-op: setting \"{}\"", SettingText(i));
++  SaveSettings();
++}
++}  // namespace
++
++// 0x820FDDA0, the entry's lang id before langGet (r3, entry r29): the entries past the table's 5 (and every entry of
++// the co-op page) get BACK's, a valid id; ge_help_text puts the words in.
++void ge_help_lang(PPCRegister& r3, PPCRegister& r29) {
++  if (g_coop_page || r29.s32 >= kHelpCoop) r3.u64 = kLangBack;
++}
++
++// 0x820FDDA4, after langGet: the entry's text (UTF-16BE).
++void ge_help_text(PPCRegister& r3, PPCRegister& r29) {
++  static uint32_t buffers[kSettings] = {};
++  const int i = r29.s32;
++  if (g_coop_page && i >= 0 && i < kSettings) {
++    r3.u64 = MenuText(buffers[i], SettingText(i).c_str(), 0);
++  } else if (!g_coop_page && i == kHelpCoop) {
++    r3.u64 = MenuText(buffers[0], "CO-OP SETTINGS", 0);
++  }
++}
++
++// 0x820FDE98, the draw loop's end (r11 = the table's end): one entry more.
++void ge_help_count(PPCRegister& r11) { r11.u64 = r11.u32 + 4u; }
++
++// 0x820F134C in the interface: r3 = Circle (back) pressed, r31 = Cross pressed. The crosshair picked entry 4 for
++// anything below the 4th; the 6th is below that. Returns true to skip the game's own handling (to 0x820F14C4).
++bool ge_help_input(PPCRegister& r3, PPCRegister& r31) {
++  uint8_t* b = membase();
++  int idx = int(LD32(b, kHelpIndex));
++  if (idx == kHelpCoop) {
++    const float top = LDF32(b, kHelpTop), step = LDF32(b, kHelpTop + 4);
++    if (LDF32(b, kCursorY) > top + float(kHelpBack) * step) idx = kHelpBack, ST32(b, kHelpIndex, uint32_t(idx));
++  }
++  const bool cross = (r31.u32 & 0xFF) != 0;
++  const bool circle = r3.u32 != 0;
++  const bool on_list = LD32(b, kCursorOff) == 0;
++  if (!g_coop_page) {
++    if (cross && on_list && idx == kHelpCoop) {
++      g_coop_page = true;
++      REXKRNL_INFO("reEye co-op: co-op settings");
++      return true;
++    }
++    if (cross && on_list && idx == kHelpBack) r3.u64 = 1;  // BACK: what Circle does
++    return false;
++  }
++  if (circle || (cross && (!on_list || idx == kHelpBack))) {
++    g_coop_page = false;
++    return true;
++  }
++  if (cross && idx >= 0 && idx < kSettings) ChangeSetting(idx);
++  return true;
++}
++
++// 0x82103434, the screen layout for two players (r11: 1 top and bottom, 2 side by side, from the profile's
++// multiplayer option): in co-op, ge_coop_vertical.
++void ge_coop_split(PPCRegister& r11) {
++  if (g_players == 2) r11.u64 = REXCVAR_GET(ge_coop_vertical) ? 2 : 1;
 +}

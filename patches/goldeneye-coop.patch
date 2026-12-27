@@ -484,7 +484,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,1365 @@
+@@ -0,0 +1,1382 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -525,8 +525,9 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +#include <rex/system/xmemory.h>
 +#include <rex/system/xthread.h>
 +
-+REXCVAR_DEFINE_BOOL(ge_coop, false, "Co-op",
-+                    "Solo missions in split screen, one player per controller that is on when the mission starts");
++REXCVAR_DEFINE_BOOL(ge_coop, true, "Co-op",
++                    "The menus start on co-op (split screen) when two or more controllers are on, on one player with "
++                    "one; false: always on one player");
 +REXCVAR_DECLARE(bool, ge_look_upright);  // ge_hooks.cpp: Look Up/Down starts on Upright
 +REXCVAR_DEFINE_BOOL(ge_keep_bodies, true, "Gameplay",
 +                    "Dead guards stay on the floor until the mission ends (solo and co-op), instead of fading out");
@@ -679,7 +680,23 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  return is && is->GetState(port, nullptr) == X_ERROR_SUCCESS;
 +}
 +
-+bool CoopChosen() { return g_menu_coop >= 0 ? g_menu_coop != 0 : REXCVAR_GET(ge_coop); }
++int PortsOn();
++
++// What the menus offer: co-op when two or more controllers are on (one player with one), unless Triangle changed it.
++// A controller turned on or off starts over from that.
++bool CoopChosen() {
++  static int seen = -1;
++  const int n = PortsOn();
++  if (n != seen) {
++    if (seen >= 0 && g_menu_coop >= 0) {
++      REXKRNL_INFO("reEye co-op: {} controllers on, the menus start over on {}", n,
++                   REXCVAR_GET(ge_coop) && n >= 2 ? "co-op" : "one player");
++    }
++    if (seen >= 0) g_menu_coop = -1;
++    seen = n;
++  }
++  return g_menu_coop >= 0 ? g_menu_coop != 0 : REXCVAR_GET(ge_coop) && n >= 2;
++}
 +bool FriendlyFire() { return g_menu_ff >= 0 ? g_menu_ff != 0 : REXCVAR_GET(ge_friendly_fire); }
 +
 +// Controllers that are on, the most a co-op mission takes.

@@ -108,7 +108,7 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
 - **Co-op or one player**: the main menu (`sub_820F7968`, entry 0) reads CO-OP MISSION in place of SELECT MISSION
   (0x820F7B0C) and a hint saying the choice (0x820F7C84); the difficulty menu gets a line before "DIFFICULTY:"
   (0x820F8098). The menus' text is UTF-16BE; the new text goes in system-heap buffers. Triangle on any controller
-  changes the choice; `ge_coop` (off) is the one it starts with. In co-op, Square there turns friendly fire on or
+  changes the choice; it starts on co-op when two or more controllers are on (`ge_coop`, on) and on one player with one, and starts over when that count changes. In co-op, Square there turns friendly fire on or
   off (`ge_friendly_fire`, on): off, `record_damage_kills` (0x820BED38) ignores a partner's hits (shooter r6 is
   their player number, -1 for guards).
 - **No RETURN TO ARCADE** (the main menu's entry 7, `XLaunchNewImage("XLNI_DASH_ARCADE")`, crashed): hidden at its

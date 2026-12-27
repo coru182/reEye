@@ -103,9 +103,9 @@ fine): press the PS button on the controller and pick a user. The app gives cont
 turn, within a second of their controller turning on.
 
 **Co-op missions (experimental):** with two or more controllers on (signed in as above) when a solo mission starts,
-the mission can be played in split screen, one player per controller. The menus start on one player: press Triangle
-on the main menu or the difficulty menu to switch to co-op (SELECT MISSION then reads "CO-OP MISSION"), and again to go
-back. In co-op, Square there turns friendly fire on or off. It's new and still being tested:
+the mission can be played in split screen, one player per controller. The menus start on co-op (CO-OP MISSION in place of SELECT
+MISSION) when two or more controllers are on, and on one player with one. Triangle on the main menu or the difficulty
+menu switches between the two. In co-op, Square there turns friendly fire on or off. It's new and still being tested:
 
 - Guards go after whichever player is nearest.
 - A player who goes down stays down, their body on the floor and on the radar, until a partner next to them holds
@@ -128,7 +128,7 @@ Settings go in `/data/reeye/ge.toml` (create it over FTP), one `name = value` pe
 | `resolution_scale` | `3` | The game draws at 1280x720 times this: 3 is 3840x2160 (4K), 2 is 2560x1440, 1 is the 360's own 720p. |
 | `ps5_output_height` | `2160` | The picture sent to the TV: `2160`, `1440` or `1080` (16:9; the PS5 scales it to your TV). |
 | `ge_look_upright` | `true` | Sets the game's Look Up/Down option to Upright (push up to look up). `false` leaves the game's own setting. |
-| `ge_coop` | `false` | What the menus start with: one player (`false`) or co-op (`true`, a split screen when more than one controller is on). Triangle on the main or difficulty menu changes it. |
+| `ge_coop` | `true` | The menus start on co-op when two or more controllers are on, on one player with one. `false`: always on one player. Triangle on the main or difficulty menu changes it. |
 | `ge_hat_pickup` | `true` | In co-op, Cross next to a hat shot off a guard puts it on; your partner sees it. |
 | `ge_friendly_fire` | `true` | Co-op players' shots and explosions hurt each other. Square on the main or difficulty menu (in co-op) changes it. |
 | `ge_coop_players` | `4` | The most players in a co-op mission (2 to 4). |

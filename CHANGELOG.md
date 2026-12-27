@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.17
+
+- **Co-op by default with two controllers.** With two or more controllers on, the main menu starts on CO-OP MISSION;
+  with one, on SELECT MISSION (one player). Triangle still switches. Turning a controller on or off starts over
+  from that. `ge_coop = false` keeps the menus on one player.
+
 ## 0.2.16
 
 - **Runway's tank in co-op.** The game keeps "the player's tank" once, for the one Bond of a solo mission, so in

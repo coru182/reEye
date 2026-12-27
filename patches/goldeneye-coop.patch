@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,534 @@
+@@ -310,3 +310,540 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -547,10 +547,16 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +address = 0x820AD0F4
 +name = "ge_melee_motion"
 +registers = ["r3", "r31"]
++# a kept body counts as gone for the scripts' "chr doesn't exist" (Frigate's hostages wait for their captor's)
++[[midasm_hook]]
++address = 0x82132200
++name = "ge_body_gone"
++registers = ["r3"]
++jump_address_on_true = 0x821321D4
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,1681 @@
+@@ -0,0 +1,1696 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -1231,6 +1237,21 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  for (uint32_t c : g_corpses)
 +    if (c == r30.u32) return;
 +  g_corpses.push_back(r30.u32);
++}
++
++// 0x82132200, the scripts' "if this chr doesn't exist" (cmd 0x31, r3 = the chr, found): a guard that died used to fade
++// out and be freed a few seconds later, and scripts wait for that. A kept body never went away, so what waited on it
++// never happened: Frigate's hostages stay with their hands up until their captor "doesn't exist". A kept body counts
++// as gone.
++bool ge_body_gone(PPCRegister& r3) {
++  for (uint32_t c : g_corpses) {
++    if (c != r3.u32) continue;
++    static std::set<uint32_t> told;
++    if (told.size() < 64 && told.insert(c).second)
++      REXKRNL_INFO("reEye: a script waits for dead chr {:#x} to be gone: its kept body counts as gone", c);
++    return true;
++  }
++  return false;
 +}
 +
 +// 0x82123C20, chrlvTickDead(r3 = chr): true skips it (no fade) for a kept body.

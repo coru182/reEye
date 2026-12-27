@@ -209,6 +209,8 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   freed hostage escapes at its spot only when not seen, and in co-op the nearest player nearly always saw it. When
   the command is followed by `text_print_top`, `goto_next(label)` and that label's `guard_remove_fade` (only
   Frigate's escape has that shape), co-op answers "not seen".
+- **Kept bodies count as gone** (0x82132200, jump 0x821321D4, the script command 0x31 "if chr doesn't exist" after
+  it found the chr): a chr in `ge_keep_bodies`' list takes the "doesn't exist" branch, as a faded body did.
 - **Melee on R3** (`ge_melee`, solo and co-op, from 0x820BDDD8's per-player tick): a click of the right stick
   (which the game doesn't use) on the player's controller queues the fist's strike (PUNCH1/PUNCH2_STRIKE, 0x1E/0x20;
   the knife's slash for a knife) on the right hand (player + 0x928, 0x3A8 per hand) through its

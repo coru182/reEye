@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,491 @@
+@@ -310,3 +310,497 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -504,10 +504,16 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +address = 0x82103434
 +name = "ge_coop_split"
 +registers = ["r11"]
++# "copy an item" objectives (Bunker's GoldenEye key): any co-op player's copy counts
++[[midasm_hook]]
++address = 0x820A4238
++name = "ge_coop_key_copied"
++registers = ["r3"]
++return_on_true = true
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,1495 @@
+@@ -0,0 +1,1513 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -1820,6 +1826,24 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +    g_carrier_told[prop] = carrier;
 +  }
 +  r3.u64 = carrier >= 0 ? 1 : 0;
++  return true;
++}
++
++// 0x820A4238 get_keyanalyzer_flag(): "the GoldenEye key was copied", the current player's copiedgoldeneye
++// (player + 0x1118). Its one caller is the "copy an item" objective (Bunker's "copy the GoldenEye key"), so in co-op
++// the objective was completed for the player who copied the key and incomplete for the other. Now any player counts.
++bool ge_coop_key_copied(PPCRegister& r3) {
++  if (g_players < 2) return false;
++  uint8_t* b = membase();
++  int who = -1;
++  for (int i = 0; i < g_players && who < 0; ++i) {
++    const uint32_t p = Player(b, i);
++    if (p && LD32(b, p + 0x1118u) != 0) who = i;
++  }
++  static int told = -1;
++  if (who >= 0 && who != told) REXKRNL_INFO("reEye co-op: player {} copied the GoldenEye key, it counts for everyone", who + 1);
++  told = who;
++  r3.u64 = who >= 0 ? 1 : 0;
 +  return true;
 +}
 +

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.18
+
+- **Bunker's "copy the GoldenEye key" for both players.** The objective asked whether the current player had
+  copied the key, so it showed completed for the player who did it and incomplete for the other. Now a copy by any
+  player counts for everyone (logged).
+
 ## 0.2.17
 
 - **Co-op by default with two controllers.** With two or more controllers on, the main menu starts on CO-OP MISSION;

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.28
+
+- **Lost progress.** If a small file that goes with the save (`Headers/00000001/beansave.dat.header`) was missing or
+  broken, the game didn't see the save, showed only Dam and wrote an empty save over it. Now the save is read without it.
+- **Save copies.** Before the game replaces the save, it is copied to `/data/reeye/user/save-backups/`. If a crash
+  interrupts the write, the copy is put back at the next start. The save each session started from is kept too (the
+  newest 20).
+- **Crashes are reported.** Some crashes looked like a freeze and left nothing in `log.txt`. Now the game closes, and
+  the log's `crash:` lines say where it happened.
+- **Test bots and the campaign.** Going from one mission to the next, the bots didn't tell the menus which mission they
+  were on, so the end of Bunker 2 was saved as Surface 2's. This may be what crashed the game after Bunker 2; that
+  crash wasn't reproduced, so the next log should tell.
+- **No vibration while the bots play.** A controller a bot plays with stays still; it vibrates again when you use it or
+  turn the bots off. `ge_bots_vibration = true` in `ge.toml` brings it back.
+
 ## 0.2.27
 
 - **Test bots.** Two bots can play the campaign on their own as players 1 and 2, half speedrun, so bugs can be found

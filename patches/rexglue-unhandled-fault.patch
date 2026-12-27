@@ -1,0 +1,131 @@
+A crash ends the program and says where, instead of freezing it (reEye).
+
+The signal handler returned from a memory fault nobody handles, so the same instruction ran and faulted again, about
+200,000 times a second, for ever: a frozen game with nothing in the log. The fault, the guest's registers and the
+guest's callers are now logged, and the program aborts.
+
+diff --git a/include/rex/system/mmio_handler.h b/include/rex/system/mmio_handler.h
+index 7ae42a8..81489e5 100644
+--- a/include/rex/system/mmio_handler.h
++++ b/include/rex/system/mmio_handler.h
+@@ -74,6 +74,7 @@ class MMIOHandler {
+ 
+   static bool ExceptionCallbackThunk(arch::Exception* ex, void* data);
+   bool ExceptionCallback(arch::Exception* ex);
++  [[noreturn]] void ReportUnhandledException(arch::Exception* ex);
+ 
+   uint8_t* virtual_membase_;
+   uint8_t* physical_membase_;
+diff --git a/src/system/mmio_handler.cpp b/src/system/mmio_handler.cpp
+index 2b93005..0b9833c 100644
+--- a/src/system/mmio_handler.cpp
++++ b/src/system/mmio_handler.cpp
+@@ -10,15 +10,24 @@
+  */
+ 
+ #include <algorithm>
++#include <chrono>
++#include <cstddef>
++#include <cstdlib>
+ #include <cstring>
++#include <string>
+ #include <utility>
+ 
++#include <fmt/format.h>
++
+ #include <rex/assert.h>
+ #include <rex/exception_handler.h>
+ #include <rex/logging.h>
+ #include <rex/memory.h>
+ #include <rex/platform.h>
+ #include <rex/system/mmio_handler.h>
++#include <rex/system/thread_state.h>
++#include <rex/system/xthread.h>
++#include <rex/thread.h>
+ #include <rex/types.h>
+ 
+ using namespace rex::arch;
+@@ -365,7 +374,82 @@ bool MMIOHandler::TryDecodeLoadStore(const uint8_t* p, DecodedLoadStore& decoded
+ }
+ 
+ bool MMIOHandler::ExceptionCallbackThunk(arch::Exception* ex, void* data) {
+-  return reinterpret_cast<MMIOHandler*>(data)->ExceptionCallback(ex);
++  auto* handler = reinterpret_cast<MMIOHandler*>(data);
++  if (handler->ExceptionCallback(ex)) {
++    return true;
++  }
++  handler->ReportUnhandledException(ex);
++}
++
++// reEye: a fault nobody handles is a crash. Returning from the signal would run the same instruction again, forever:
++// a frozen game that says nothing. This writes down where it happened, and ends the program.
++void MMIOHandler::ReportUnhandledException(arch::Exception* ex) {
++  // a fault while reporting one: nothing more can be said
++  static thread_local bool reporting = false;
++  if (reporting) {
++    std::abort();
++  }
++  reporting = true;
++
++  const bool access = ex->code() == arch::Exception::Code::kAccessViolation;
++  const uint64_t address = access ? ex->fault_address() : 0;
++  std::string guest = "outside the guest's memory";
++  if (access && address >= uint64_t(virtual_membase_) && address < uint64_t(physical_membase_)) {
++    guest = fmt::format("guest {:08X}", host_to_guest_virtual_(host_to_guest_virtual_context_,
++                                                               reinterpret_cast<const void*>(address)));
++  } else if (access && address >= uint64_t(physical_membase_) && address <= uint64_t(memory_end_)) {
++    guest = fmt::format("physical {:08X}", address - uint64_t(physical_membase_));
++  }
++  const char* what = "illegal instruction";
++  if (access) {
++    what = ex->access_violation_operation() == arch::Exception::AccessViolationOperation::kWrite ? "write" : "read";
++  }
++  // the host address as a distance from a function every build has: the symbol list gives that function's address
++  REXLOG_CRITICAL("crash: {} at {:016X} ({}), host code at {:016X}, MMIOHandler::ExceptionCallbackThunk {:+d}", what,
++                  address, guest, ex->pc(),
++                  int64_t(ex->pc()) - int64_t(reinterpret_cast<uintptr_t>(&MMIOHandler::ExceptionCallbackThunk)));
++
++  if (ThreadState* thread = ThreadState::Get(); thread && thread->context()) {
++    const PPCContext& ctx = *thread->context();
++    REXLOG_CRITICAL(
++        "crash: lr {:08X} ctr {:08X} r1 {:08X} | r3 {:08X} r4 {:08X} r5 {:08X} r6 {:08X} r7 {:08X} r8 {:08X} "
++        "r9 {:08X} r10 {:08X} r11 {:08X} | r24 {:08X} r25 {:08X} r26 {:08X} r27 {:08X} r28 {:08X} r29 {:08X} "
++        "r30 {:08X} r31 {:08X}",
++        uint32_t(ctx.lr), ctx.ctr.u32, ctx.r1.u32, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32,
++        ctx.r8.u32, ctx.r9.u32, ctx.r10.u32, ctx.r11.u32, ctx.r24.u32, ctx.r25.u32, ctx.r26.u32, ctx.r27.u32,
++        ctx.r28.u32, ctx.r29.u32, ctx.r30.u32, ctx.r31.u32);
++    // the guest's callers: each frame starts with the address of the one before it, whose return address is saved
++    // 8 bytes below that. Only addresses in this thread's stack (its bounds are in the block r13 points to) are read:
++    // stacks have guard pages around them.
++    auto word = [this](uint32_t a) {
++      uint32_t v;
++      std::memcpy(&v, virtual_membase_ + a, sizeof(v));
++      return rex::byte_swap(v);
++    };
++    const uint32_t pcr = ctx.r13.u32;
++    const uint32_t stack_base = pcr ? word(pcr + offsetof(system::X_KPCR, stack_base_ptr)) : 0;
++    const uint32_t stack_end = pcr ? word(pcr + offsetof(system::X_KPCR, stack_end_ptr)) : 0;
++    std::string callers;
++    uint32_t frame = ctx.r1.u32;
++    for (int i = 0; i < 24 && frame >= stack_end && frame < stack_base && !(frame & 7); ++i) {
++      const uint32_t previous = word(frame);
++      if (previous <= frame || previous >= stack_base) {
++        break;
++      }
++      callers += fmt::format(" {:08X}", word(previous - 8));
++      frame = previous;
++    }
++    REXLOG_CRITICAL("crash: guest callers:{}", callers);
++  } else {
++    REXLOG_CRITICAL("crash: not on one of the game's threads");
++  }
++  REXLOG_CRITICAL("crash: the game ends here (see the lines above)");
++  if (auto logger = rex::GetLogger()) {
++    logger->flush();
++  }
++  // the log is written by another thread, and ending the program doesn't wait for it
++  rex::thread::Sleep(std::chrono::milliseconds(300));
++  std::abort();
+ }
+ 
+ bool MMIOHandler::ExceptionCallback(arch::Exception* ex) {

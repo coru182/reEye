@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -46,6 +46,11 @@
+@@ -46,6 +46,16 @@
  # watch-volume save continuations (CE enters the save routine past its clamp)
  0x82184E18 = { name = "ge_cont_82184E18" }
  0x82184E48 = { name = "ge_cont_82184E48" }
@@ -21,6 +21,11 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +address = 0x820AE270
 +name = "ge_bots_frame"
 +registers = []
++# the bots' controllers don't vibrate
++[[midasm_hook]]
++address = 0x824083A4
++name = "ge_bots_motors"
++registers = ["r3", "r5"]
  [[midasm_hook]]
  address = 0x82198C94
  name = "ge_dbg_now"
@@ -786,7 +791,7 @@ diff -ruN a/src/ge_botplans.h b/src/ge_botplans.h
 diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 --- a/src/ge_bots.cpp
 +++ b/src/ge_bots.cpp
-@@ -0,0 +1,1610 @@
+@@ -0,0 +1,1638 @@
 +// reEye: test bots. Two bots play the campaign on their own, as players 1 and 2, so bugs can be watched for instead of
 +// played for. They walk (ge_botnav.h), open doors, shoot, pick up and use what each mission needs (ge_botplans.h) and
 +// go on with the next mission. Off until ge_bots says so, or both sticks are clicked for a second.
@@ -831,6 +836,7 @@ diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 +    ge_bots_difficulty, -1, "Test bots",
 +    "Difficulty for the missions the bots start (0 Agent, 1 Secret Agent, 2 00 Agent), -1 as selected");
 +REXCVAR_DEFINE_BOOL(ge_bots_campaign, true, "Test bots", "After a mission the bots start the next one");
++REXCVAR_DEFINE_BOOL(ge_bots_vibration, false, "Test bots", "The bots' controllers vibrate (off: they lie still)");
 +REXCVAR_DEFINE_BOOL(ge_bots_immortal, true, "Test bots", "The bots don't die or run out of ammo");
 +
 +namespace {
@@ -847,6 +853,13 @@ diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 +constexpr uint32_t kNextStage = 0x82423DFCu;     // the stage to load at the next frame (bossSetLoadedStage)
 +constexpr uint32_t kStageTitle = 0x5A;
 +constexpr uint32_t kDifficulty = 0x82F1E724u;
++// what the menus have selected: the stage, its entry in their table of missions, the difficulty. The end of a mission
++// reads these again (the time it saves, the report page), so they must name the mission that was played.
++constexpr uint32_t kMenuStage = 0x8272B370u;
++constexpr uint32_t kMenuEntry = 0x8272B374u;
++constexpr uint32_t kMenuDifficulty = 0x8272B378u;
++constexpr uint32_t kMenuTable = 0x8272B570u;  // 0x1C bytes each: +8 stage (-1 for a heading), +0x14 mission 0 to 19
++constexpr uint32_t kMenuTableEntries = 29u;
 +constexpr uint32_t kWatchLaser = 0x17;           // the item
 +constexpr uint32_t kGlobalTimer = 0x82F1E718u;    // frames since the stage started
 +constexpr uint32_t kControlsLocked = 0x82F1E70Cu;
@@ -2370,6 +2383,13 @@ diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 +            ST32(b, kMainPad, port);
 +            break;
 +          }
++      for (uint32_t entry = 0; entry < kMenuTableEntries; ++entry)
++        if (LD32(b, kMenuTable + entry * 0x1Cu + 0x14u) == uint32_t(g_next)) {
++          ST32(b, kMenuEntry, entry);
++          ST32(b, kMenuStage, gebots::MissionStage(g_next));
++          ST32(b, kMenuDifficulty, LD32(b, kDifficulty));
++          break;
++        }
 +      ST32(b, kNextStage, gebots::MissionStage(g_next));
 +    }
 +    return;
@@ -2391,6 +2411,19 @@ diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 +}  // namespace
 +
 +void ge_bots_frame() { Frame(membase()); }
++
++// Whether the controller on this port must not vibrate: a bot plays with it, and it lies on a table.
++bool ge_bots_still(uint32_t port) {
++  if (REXCVAR_GET(ge_bots_vibration)) return false;
++  for (const Bot& bot : g_bots)
++    if (bot.on && !bot.human && bot.port == port) return true;
++  return false;
++}
++
++// 0x824083A4, the game sets the motors of controller r3 (r5: their two speeds, 16 bits each)
++void ge_bots_motors(PPCRegister& r3, PPCRegister& r5) {
++  if (ge_bots_still(r3.u32)) ST32(membase(), r5.u32, 0);
++}
 +
 +bool ge_bots_drives(uint32_t player) {
 +  const uint8_t* b = membase();

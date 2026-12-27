@@ -145,15 +145,16 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   the player whose HUD noticed the change. In co-op it is shown to every player too, and logged.
 - **Down and back** (0x820BF668 in `mp_respawn_handler`, 0x820BFC3C, 0x820BFD2C): a dead player waits as in
   multiplayer, but comes back only when a live partner within 200 units of the body has held Cross (A) for 150
-  frames (in place of multiplayer's button press; letting go starts over), next to a partner. Multiplayer's "press
+  frames (in place of multiplayer's button press; letting go starts over; both see a 20-cell bar), next to a partner. Multiplayer's "press
   start" under the dead player's view (0x8213D614, text 0xA022) says to wait for a partner, then the revive's
   progress. The revive keeps the inventory: `mp_respawn_handler` jumps from its `bondinvReinitInv` (0x820BF7D8) past
   the ammo reset and the starting items (0x820BF8E0). `g_isBondKIA` is cleared while a partner stands; the
   solo death camera (then "mission failed") once nobody is. Messages go through `hudmsgBottomShow` (0x820B4260). The body doesn't fade out
   (0x820BFC24, `currentPlayerStartChrFade` to 1 in place of 0) and stays on the radar (0x820CBBE4).
-- **Item names** (0x820BDDD8 in the player's tick): the setup adds the mission's key and gadget names to the
-  current player's text overrides (player + 0x129C, `bondinvAddTextOverride` 0x820C1DE8), player 1's, so the other
-  players' watches showed their items as "-". They share player 1's list. Each player's inventory (count, key flags)
+- **Item names** (0x820BDDD8 in the player's tick): the setup adds the mission's key and gadget overrides to the
+  current player's list (player + 0x129C, next at + 0x20, `bondinvAddTextOverride` 0x820C1DE8), and in co-op that is
+  the last player. They also say which item an inventory object is, so without them Facility's door decoder was
+  item 0 ("-") and couldn't be used. Every player shares the longest list. Each player's inventory (count, key flags)
   is logged when it changes.
 - **Shared keys** (0x820C14C0, `bondinvCheckHasKeyFlags`): a door's key flags are checked against every co-op
   player's inventory (items at player + 0x1288: type 2 = prop, prop +4, next +0xC; a key obj's type byte +3 is 4 and

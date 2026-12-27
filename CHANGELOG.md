@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.23
+
+- **Less work per draw.** The first log with `reEye perf` lines shows what limits busy scenes: the thread that turns
+  the game's drawing commands into the PS5's, not the PS5's GPU. It takes about 3.6 us a draw, 14 of a frame's 16.7 ms
+  at 2,500 draws. Consecutive draws with the same textures now share them instead of describing them again, and a
+  lookup on each register write is gone. How much it saves isn't measured yet.
+  `vulkan_reuse_texture_sets = false` turns the first one off.
+- **The log splits that thread's time** (a second `reEye perf` line): draws, copies, recording, submits, swap.
+- The `reEye perf` line counts the level's characters again (it always said 0).
+
 ## 0.2.22
 
 - **Frigate's hostages are freed again.** A hostage keeps its hands up until its captor "no longer exists", which in

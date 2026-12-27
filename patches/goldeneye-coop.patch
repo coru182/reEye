@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,513 @@
+@@ -310,3 +310,529 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -526,10 +526,26 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +address = 0x82132A6C
 +name = "ge_coop_could_see"
 +registers = ["r3", "r31", "r22"]
++# R3 is the melee's (ge_melee): the game doesn't see it (it crouched on either stick click)
++[[midasm_hook]]
++address = 0x820A00D8
++name = "ge_melee_r3_off"
++registers = ["r11"]
++# doors pass through dead guards and downed players
++[[midasm_hook]]
++address = 0x820D7FE4
++name = "ge_door_body"
++registers = ["r31", "r29"]
++jump_address_on_true = 0x820D8090
++# a co-op mission loads the stage's solo fog, sky and draw distance
++[[midasm_hook]]
++address = 0x82117CB8
++name = "ge_coop_fog"
++registers = ["r3"]
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,1609 @@
+@@ -0,0 +1,1645 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -1895,6 +1911,42 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  ctx->r4.u64 = kItemFist;
 +  sub_820CD9E8(*ctx, b);  // chraiFistAttackHandler(GUNRIGHT, ITEM_FIST)
 +  *ctx = saved;
++}
++
++// 0x820A00D8, where the game stores a controller's button word (built from XInput in 0x8209FEE0: R3 is 0x80000):
++// the game crouches on either stick click, and with ge_melee R3 is the melee's, so the game doesn't see it. The
++// left stick still crouches.
++void ge_melee_r3_off(PPCRegister& r11) {
++  if (REXCVAR_GET(ge_melee)) r11.u64 = r11.u32 & ~0x80000u;
++}
++
++// 0x820D7FE4, in the check for what a moving door (or object) would hit (r29 the door, r31 a chr or player prop in
++// its way): a dead guard's body (ge_keep_bodies keeps them) or a downed player stopped the door half open, and a door
++// a body lay across stayed blocked. Doors now pass through bodies.
++bool ge_door_body(PPCRegister& r31, PPCRegister& r29) {
++  uint8_t* b = membase();
++  if (b[r29.u32] != 2) return false;  // only doors
++  const uint32_t chr = LD32(b, r31.u32 + 8);
++  if (!chr) return false;
++  const uint8_t act = b[chr + 7];     // actiontype: ACT_DIE 4, ACT_DEAD 5
++  if (act != 4 && act != 5) return false;
++  if (b[r31.u32] == 6) {              // a player: only when down
++    bool down = false;
++    for (int i = 0; i < g_players && !down; ++i) {
++      const uint32_t p = Player(b, i);
++      down = p && LD32(b, p + kOffProp) == r31.u32 && !Alive(b, p);
++    }
++    if (!down) return false;
++  }
++  return true;
++}
++
++// 0x82117CB8 in fogLoadLevelEnvironment (r3 = the player count, already 0 for one player): the fog, sky and draw
++// distance come from the stage's entry for that many players, and a stage without a multiplayer entry (Surface, the
++// Dam...) gets the generic one: black, no clouds, a shorter distance. That showed as a black band under the sky and
++// the Dam's odd sky. A co-op mission is a solo mission: it uses the solo entry.
++void ge_coop_fog(PPCRegister& r3) {
++  if (g_players >= 2) r3.u64 = 0;
 +}
 +
 +void ge_coop_player_tick() {

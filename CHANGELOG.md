@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.21
+
+- **R3 no longer crouches.** The game crouched on either stick click, so R3 hit and crouched at once. With `ge_melee`
+  on, the game doesn't see R3; the left stick click still crouches. `ge_melee = false` gives R3 back its crouch.
+- **Bodies don't block doors.** A dead guard (kept by `ge_keep_bodies`) or a downed co-op player lying in a doorway
+  stopped the door half open. Doors now pass through bodies.
+- **Co-op uses the mission's own sky, fog and draw distance.** The game picks them by the number of players, and a
+  stage without a multiplayer setting (Surface, the Dam...) got the generic multiplayer one: black fog, no clouds and
+  a shorter draw distance, which showed as a black band under the sky. A co-op mission now loads the solo one.
+
 ## 0.2.20
 
 - **Frigate's hostages leave in co-op.** A freed hostage runs to a spot and escapes there only if Bond can't see it;

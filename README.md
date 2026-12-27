@@ -119,6 +119,7 @@ tested:
 - Keys are shared: a key either player carries opens its doors for both, and an objective item either player
   picks up (Runway's plane key, for example) counts for both.
 - Frigate's freed hostages escape as soon as they reach their spot, even if a player is looking.
+- Co-op missions keep the solo mission's sky, fog and draw distance.
 - Runway's tank takes one driver; the other player stays on foot.
 - Players pass through each other, and there is no intro flyby.
 - Start opens the watch (objectives, options) for the player who presses it, full screen, and pauses everyone. That
@@ -141,7 +142,7 @@ Help & Options > Co-op settings rewrites this file when you change a setting the
 | `ge_coop_revive_frames` | `150` | How long a partner holds Cross to revive, in frames (60 a second). Co-op settings offers 60, 150 and 300. |
 | `ge_coop_players` | `4` | The most players in a co-op mission (2 to 4). |
 | `ge_keep_bodies` | `true` | Dead guards stay on the floor until the mission ends (solo and co-op). `false`: they fade out as in the original. Also in Co-op settings. |
-| `ge_melee` | `true` | Clicking the right stick (R3) hits whoever is in front of you with the gun in your hand (the punch's damage, no shot), solo and co-op. `false`: R3 does nothing, as in the original. |
+| `ge_melee` | `true` | Clicking the right stick (R3) hits whoever is in front of you with the gun in your hand (the punch's damage, no shot), solo and co-op; the left stick click crouches. `false`: R3 crouches, as in the original. |
 | `ge_late_flip` | `true` | A frame that takes longer than 1/60 s is shown as soon as it is ready. `false`: it waits for the next 1/60 s as in the original, so busy scenes drop from 60 to 30 fps. |
 | `async_shader_compilation` | `false` | `true` compiles shaders in the background: no pauses, but frames that need a shader still compiling are skipped. |
 

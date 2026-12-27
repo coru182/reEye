@@ -194,5 +194,15 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   guards (most come from the level's setup), remembered at 0x8212900C (`propobjSetDropped(chr->hat, 4)`). A downed
   partner in revive reach comes first, and a player already wearing one doesn't take another. Each Cross press that
   finds no hat logs why.
+- **Runway's tank** (0x820C9B40, `set_cur_player`): bondview keeps the player's tank in globals (`g_PlayerIsInTank`
+  0x82F1F8D4, `g_WorldTankProp`, `g_PlayerTankProp`, the Y offset, 0x82F1F8EC to 0x82F1F920 for its turn, turret,
+  can-enter and damage, and the get-in animation's 0x82F1F19C, 0x82F1F444, 0x82F1F470, 0x82F1F898, 0x82F1F8A0,
+  0x82F1F8B0). Each co-op player keeps their own copy, swapped in when they become the current player (also by the
+  hooks' own player switch). The engine sound handles (`g_TankSfxState`, 0x82F1F8E4) stay shared. One driver: the
+  "get in" branch (0x820BA7E4) jumps to the button's off-tank use (0x820BA8E8) while a partner drives.
+- **Objective items** (0x820C1630, `bondinvHasPropInInv`, return_on_true): its callers are the "collect" and
+  "deposit" objectives (`get_status_of_objective` 0x820CC0D0) and the scripts' "if Bond collected the object"
+  (0x82133160, Runway's plane and its key). In co-op it answers whether any player's inventory holds the prop, and
+  logs who carries it.
 - **Players pass through each other** (0x820CDFA4, which replaces GoldenEye-Recomp's online-only hook there); guards
   still collide with every player.

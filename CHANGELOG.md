@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.5
+
+- **A downed player's body stays.** Multiplayer fades a dead player's body out before the respawn, so the partner
+  couldn't find it to revive them. In co-op it stays where they fell, and on the partners' radar, until they're back.
+
 ## 0.2.4
 
 - **Each player's own options.** Look Up/Down, auto-aim, aim control, the crosshair and the other on/off options are

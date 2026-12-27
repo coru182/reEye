@@ -120,6 +120,7 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
 - **Down and back** (0x820BF668 in `mp_respawn_handler`, 0x820BFC3C, 0x820BFD2C): a dead player waits as in
   multiplayer, but comes back only when a live partner has stood within 200 units of the body for 150 frames (in
   place of multiplayer's button press), next to a partner. `g_isBondKIA` is cleared while a partner stands; the
-  solo death camera (then "mission failed") once nobody is. Messages go through `hudmsgBottomShow` (0x820B4260).
+  solo death camera (then "mission failed") once nobody is. Messages go through `hudmsgBottomShow` (0x820B4260). The body doesn't fade out
+  (0x820BFC24, `currentPlayerStartChrFade` to 1 in place of 0) and stays on the radar (0x820CBBE4).
 - **Players pass through each other** (0x820CDFA4, which replaces GoldenEye-Recomp's online-only hook there); guards
   still collide with every player.

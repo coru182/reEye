@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.10
+
+- **A revived player keeps what they had.** Coming back works as a multiplayer respawn, which empties the inventory
+  and the ammo and gives the mission's starting items again, so keys, gadgets and mission items picked up or given
+  (Facility's after the rendezvous with 006) were gone and a door could no longer be opened. In co-op the revived
+  player keeps everything, in every mission.
+- **Friendly fire on or off.** In co-op, Square on the main menu or the difficulty menu turns it on or off
+  (`ge_friendly_fire`, on as before). Off, a partner's shots and explosions don't hurt; your own explosions still do.
+- **One player by default.** The menus start on one player; Triangle switches to co-op (`ge_coop` is now `false`).
+- **No RETURN TO ARCADE** on the main menu: it crashed reEye.
+
 ## 0.2.9
 
 - **Guards' sounds near every player.** Each player has a sound "listener", numbered by a function that counts the

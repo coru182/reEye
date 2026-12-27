@@ -30,7 +30,8 @@ a guest is fine). Controllers 2 to 4 go to those users in turn.
 Co-op missions (experimental): with two or more controllers on when a solo mission starts, it is played in split
 screen, one player per controller. Guards go after the nearest player. A player who goes down stays down until a partner
 next to them holds Cross for 2.5 seconds; the mission fails only when everyone is down at once. On the main menu (SELECT
-MISSION, or CO-OP MISSION) or the difficulty menu, Triangle switches between co-op and one player. Start opens the
+MISSION, or CO-OP MISSION) or the difficulty menu, Triangle switches between one player (the default) and co-op, and in
+co-op Square turns friendly fire on or off. A revived player keeps what they had. Start opens the
 watch for the player who presses it, full screen; they use it with their own controller and only they can close it.
 
 Settings
@@ -39,7 +40,8 @@ Put them in /data/reeye/ge.toml (create it over FTP), one "name = value" per lin
   resolution_scale = 3          the game draws at 1280x720 times this: 3 = 4K (default), 2 = 1440p, 1 = 720p
   ps5_output_height = 2160      the picture sent to the TV: 2160 (default), 1440 or 1080
   ge_look_upright = true        Look Up/Down set to Upright (default); false keeps the game's own setting
-  ge_coop = true                the menus start on co-op (default); false = on one player
+  ge_coop = false               the menus start on one player (default); true = on co-op
+  ge_friendly_fire = true       co-op players' shots hurt each other (default); false = they don't
   ge_coop_players = 4           the most players in a co-op mission (2 to 4)
   ge_keep_bodies = true         dead guards stay on the floor until the mission ends; false = they fade out
   async_shader_compilation = false

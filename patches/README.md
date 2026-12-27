@@ -203,6 +203,8 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   "deposit" objectives (`get_status_of_objective` 0x820CC0D0) and the scripts' "if Bond collected the object"
   (0x82133160, Runway's plane and its key). In co-op it answers whether any player's inventory holds the prop, and
   logs who carries it.
+- **Copied key** (0x820A4238, `get_keyanalyzer_flag`, return_on_true; player + 0x1118 `copiedgoldeneye`): its one
+  caller is the "copy an item" objective; in co-op it answers for every player.
 - **Co-op settings** (Help & Options, menu 0x21: draw 0x820FDD50, interface 0x820F1248): the list's 5 entries (lang
   ids at 0x8272C344, BACK = 0x9D66 last) become 6 (0x820FDE98, the draw loop's end), CO-OP SETTINGS before BACK; the
   6th's text replaces BACK's id after `langGet` (0x820FDDA0/0x820FDDA4). The crosshair's pick (0x8272C358, entry 4

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.14
+
+- **Picking up hats works.** 0.2.11 only looked for hats among the ones the game creates during play, but the
+  guards' hats come from the level's setup, so none was ever found. Hats shot off guards are now remembered and
+  can be picked up. Each Cross press that finds no hat says in the log why (how many hats are on the floor and how
+  far the nearest is).
+
 ## 0.2.13
 
 - **Facility's door decoder, for real.** The names of a mission's keys and gadgets also tell the game which item an

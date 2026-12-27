@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,446 @@
+@@ -310,3 +310,451 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -433,6 +433,11 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +address = 0x820BDDD8
 +name = "ge_coop_player_tick"
 +registers = []
++# a hat shot off a guard, remembered for ge_coop_player_tick's pickup
++[[midasm_hook]]
++address = 0x8212900C
++name = "ge_coop_hat_knocked"
++registers = ["r3"]
 +# a key any co-op player carries opens its doors for everyone
 +[[midasm_hook]]
 +address = 0x820C14C0
@@ -462,7 +467,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,1218 @@
+@@ -0,0 +1,1249 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -485,11 +490,13 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +#include <cstdint>
 +#include <cstdio>
 +#include <array>
++#include <cmath>
 +#include <cstring>
 +#include <deque>
 +#include <map>
 +#include <set>
 +#include <string>
++#include <vector>
 +
 +#include "ge_init.h"  // PPCRegister/PPCContext + generated function decls
 +#include <rex/cvar.h>
@@ -559,6 +566,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +std::set<uint64_t> g_room_checks;   // (chr, pad) pairs whose "Bond in the room with pad" was logged
 +std::map<uint32_t, uint32_t> g_obj_done;  // a chr's last "all objectives completed" answer, logged on change
 +int g_dead_logs = 0;                // "if Bond is dead" answers changed by co-op, logged (the first few)
++std::deque<uint32_t> g_knocked_hats;  // props of hats shot off guards (ge_coop_hat_knocked)
 +std::deque<uint32_t> g_corpses;  // dead guards kept on the floor (ge_keep_bodies), oldest first
 +uint32_t g_revive[4] = {};    // a dead player's revive progress, in frames
 +bool g_down_told[4] = {};     // their partners were told they are down
@@ -657,6 +665,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  const int was = g_players;
 +  g_players = 0;
 +  g_corpses.clear();
++  g_knocked_hats.clear();
 +  g_room_checks.clear();
 +  g_obj_done.clear();
 +  g_dead_logs = 0;
@@ -1522,7 +1531,14 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  if (!CrossPressed(g_ports[me]) || !Alive(b, p)) return;
 +  const uint32_t prop = LD32(b, p + kOffProp);
 +  const uint32_t chr = prop ? LD32(b, prop + 8) : 0;
-+  if (!chr || LD32(b, chr + kChrHat)) return;  // no chr, or already wearing one
++  if (!chr) {
++    REXKRNL_INFO("reEye co-op: hat: player {} has no chr", me + 1);
++    return;
++  }
++  if (LD32(b, chr + kChrHat)) {
++    REXKRNL_INFO("reEye co-op: hat: player {} already wears one", me + 1);
++    return;
++  }
 +  const float x = LDF32(b, prop + kOffPos), y = LDF32(b, prop + kOffPos + 4), z = LDF32(b, prop + kOffPos + 8);
 +  for (int i = 0; i < g_players; ++i) {  // a downed partner in reach: Cross is for them
 +    const uint32_t q = Player(b, i);
@@ -1531,24 +1547,34 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +    const float dx = LDF32(b, body + kOffPos) - x, dz = LDF32(b, body + kOffPos + 8) - z;
 +    if (dx * dx + dz * dz <= kReviveReach * kReviveReach) return;
 +  }
++  // The candidates: the hats in g_HatSlots (hatCreateForChr's) and the hats shot off guards (most come from the
++  // level's setup, not from g_HatSlots), each an obj (type 0x11 at +3, prop +0x10) whose prop has no parent.
++  std::vector<uint32_t> objs;
++  for (int i = 0; i < kHatCount; ++i) objs.push_back(kHatSlots + kHatSize * uint32_t(i));
++  for (uint32_t hp : g_knocked_hats) objs.push_back(LD32(b, hp + 8));
 +  uint32_t hat = 0;
-+  float best = kHatReach * kHatReach;
-+  for (int i = 0; i < kHatCount; ++i) {
-+    const uint32_t slot = kHatSlots + kHatSize * uint32_t(i);
-+    const uint32_t hp = LD32(b, slot + 0x10);
-+    if (!hp || LD32(b, hp + 0x20)) continue;  // free slot, or on someone's head
++  float best = 1e30f;
++  int seen = 0;
++  for (uint32_t obj : objs) {
++    const uint32_t hp = obj ? LD32(b, obj + 0x10) : 0;
++    if (!hp || b[obj + 3] != 0x11 || LD32(b, hp + 8) != obj || LD32(b, hp + 0x20)) continue;
++    ++seen;
 +    const float dx = LDF32(b, hp + kOffPos) - x, dy = LDF32(b, hp + kOffPos + 4) - y,
 +                dz = LDF32(b, hp + kOffPos + 8) - z;
 +    const float d = dx * dx + dz * dz;
-+    if (d <= best && dy * dy <= 250.f * 250.f) best = d, hat = slot;
++    if (d < best && dy * dy <= 250.f * 250.f) best = d, hat = obj;
 +  }
-+  if (!hat) return;
++  if (!hat || best > kHatReach * kHatReach) {
++    REXKRNL_INFO("reEye co-op: hat: player {} pressed Cross; {} hats on the floor, nearest {:.0f} units away", me + 1,
++                 seen, hat ? std::sqrt(best) : -1.f);
++    return;
++  }
 +  // hatApplyToChr attaches to the head: chr->model (+0x1C) -> obj (+8) -> switches (+8), [6]
 +  const uint32_t model = LD32(b, chr + 0x1C);
 +  const uint32_t mobj = model ? LD32(b, model + 8) : 0;
 +  const uint32_t sw = mobj ? LD32(b, mobj + 8) : 0;
 +  if (!sw || !LD32(b, sw + 0x18)) {
-+    REXKRNL_INFO("reEye co-op: player {}'s model has no head to put a hat on", me + 1);
++    REXKRNL_INFO("reEye co-op: hat: player {}'s model has no head to put a hat on", me + 1);
 +    return;
 +  }
 +  PPCContext* ctx = rex::runtime::ThreadState::Get()->context();
@@ -1567,8 +1593,18 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +    sub_820E0138(*ctx, b);  // objFreePermanently(the hat on the floor)
 +  }
 +  *ctx = saved;
-+  REXKRNL_INFO("reEye co-op: player {} {} a hat (model {:#x})", me + 1, worn ? "put on" : "could not put on", modelnum);
++  REXKRNL_INFO("reEye co-op: hat: player {} {} a hat (model {:#x})", me + 1, worn ? "put on" : "could not put on",
++               modelnum);
 +  if (worn) TellPlayer(me, "YOU PUT ON THE HAT");
++}
++
++// 0x8212900C, a shot knocked a guard's hat off (propobjSetDropped(chr->hat, 4), r3 = the hat's prop): remembered
++// as one to pick up.
++void ge_coop_hat_knocked(PPCRegister& r3) {
++  if (g_players < 2 || !r3.u32) return;
++  if (g_knocked_hats.size() >= 32) g_knocked_hats.pop_front();
++  g_knocked_hats.push_back(r3.u32);
++  REXKRNL_INFO("reEye co-op: hat: a guard's hat was shot off (prop {:#x})", r3.u32);
 +}
 +
 +// The names of a mission's keys and gadgets ("Key Card", "Door Decoder"...) are text overrides the level's setup

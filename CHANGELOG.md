@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.26
+
+- **Gadgets in other missions.** The bomb defuser's bug (a script that looks at one player's hands) was in every
+  mission that checks a gadget used on something: Facility's door decoder, Bunker 1's data thief on the computers and
+  Aztec's explosive floppy and DAT tape. 0.2.25's fix already covers them all; no other mission checks a gadget that
+  way.
+- **Statue: Valentin in co-op.** Once Bond meets Valentin, a background script ends the meeting (Valentin's men open
+  fire) if Bond walks away or holds a gun. It looked at whichever player was current, often the partner. Now it
+  looks at the player nearest to Valentin's spot.
+- **"Bond near this spot" in co-op** counts the nearest live player everywhere: "near" when any player is, "far" only
+  when every player is (alarms, spawns and sounds that wait for Bond to come close or leave).
+
 ## 0.2.25
 
 - **Frigate's bombs in co-op blew up when defused.** The bomb's script checks that Bond holds the bomb defuser after

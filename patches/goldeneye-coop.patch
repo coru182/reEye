@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,557 @@
+@@ -310,3 +310,566 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -559,6 +559,15 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +name = "ge_coop_has_item"
 +registers = ["r31"]
 +jump_address_on_true = 0x821321D4
++# co-op: "Bond nearer to / farther from pad" = the nearest live player (background scripts then follow that player)
++[[midasm_hook]]
++address = 0x82133044
++name = "ge_coop_pad_near"
++registers = ["f1", "r22", "r31"]
++[[midasm_hook]]
++address = 0x821330A8
++name = "ge_coop_pad_far"
++registers = ["f1", "r22", "r31"]
 +# remastered graphics: draw the classic water plane on water stages (ge_remaster_water)...
 +[[midasm_hook]]
 +address = 0x8209ECFC
@@ -573,7 +582,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,1752 @@
+@@ -0,0 +1,1793 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -1417,6 +1426,47 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  }
 +  return false;
 +}
++
++// 0x82133044 and 0x821330A8, the scripts' "if Bond is nearer to / farther from this pad than" (f1 = the current
++// player's distance from chrGetDistanceFromBondToPad 0x82126600, r22 = the chr, r31 = the command: distance, pad,
++// label). In co-op the distance is the nearest live player's: "nearer than" holds when any player is, "farther than"
++// only when every player is. A stage's background scripts (chrs without a body, which watch the level) have no player
++// of their own, so they read whoever was current: on Statue, once Bond meets Valentin, the script that ends the meeting
++// when Bond walks away or draws a gun looked at the partner. For them the player nearest to the pad becomes the
++// current player for the rest of that script's turn, so its next checks (the gun in hand) are about that player.
++void PadDistance(PPCRegister& f1, PPCRegister& r22, PPCRegister& r31) {
++  if (g_players < 2) return;
++  PPCContext* ctx = rex::runtime::ThreadState::Get()->context();
++  if (!ctx) return;
++  uint8_t* b = membase();
++  const uint32_t chr = r22.u32;
++  const uint32_t pad = uint32_t(b[r31.u32 + 3]) << 8 | b[r31.u32 + 4];
++  const int cur = int(LD32(b, kCurPlayerNum));
++  const PPCContext saved = *ctx;
++  int best = -1;
++  double best_d = 0.0;
++  for (int i = 0; i < g_players; ++i) {
++    if (!Alive(b, Player(b, i))) continue;
++    SetCurPlayer(b, i);
++    ctx->r3.u64 = chr;
++    ctx->r4.u64 = pad;
++    sub_82126600(*ctx, b);
++    const double d = ctx->f1.f64;
++    if (best < 0 || d < best_d) best = i, best_d = d;
++  }
++  *ctx = saved;
++  if (best < 0) {
++    SetCurPlayer(b, cur);
++    return;
++  }
++  ctx->f1.f64 = best_d;
++  f1.f64 = best_d;
++  const bool background = chr && LD32(b, chr + kOffChrProp) == 0;
++  SetCurPlayer(b, background && g_in_guard ? best : cur);
++}
++
++void ge_coop_pad_near(PPCRegister& f1, PPCRegister& r22, PPCRegister& r31) { PadDistance(f1, r22, r31); }
++void ge_coop_pad_far(PPCRegister& f1, PPCRegister& r22, PPCRegister& r31) { PadDistance(f1, r22, r31); }
 +
 +// 0x8213541C, the scripts' "if Bond is below this height" (f0 = the current player's y, compared with f31): in
 +// co-op, the lowest live player (Dam's ending waits for the jumper to fall below the dam's foot).

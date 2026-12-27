@@ -29,7 +29,7 @@ Split screen (up to 4 players): sign a PS5 user in on each extra controller (pre
 a guest is fine). Controllers 2 to 4 go to those users in turn.
 Co-op missions (experimental): with two or more controllers on when a solo mission starts, it is played in split
 screen, one player per controller. Guards go after the nearest player. A player who goes down stays down until a partner
-stands next to them for 2.5 seconds; the mission fails only when everyone is down at once. On the main menu (SELECT
+next to them holds Cross for 2.5 seconds; the mission fails only when everyone is down at once. On the main menu (SELECT
 MISSION, or CO-OP MISSION) or the difficulty menu, Triangle switches between co-op and one player. Start opens the
 watch for the player who presses it, full screen; they use it with their own controller and only they can close it.
 

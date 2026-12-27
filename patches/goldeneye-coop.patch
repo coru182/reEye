@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,402 @@
+@@ -310,3 +310,409 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -140,103 +140,87 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +name = "ge_coop_style_set"
 +registers = ["r3", "r4"]
 +return_on_true = true
-+# each player keeps their own options (Look Up/Down, auto-aim, the crosshair...) when their controller has no profile
++# players 2 to 4 keep their own on/off options (Look Up/Down, auto-aim, the crosshair...), player 1's until they pick
 +[[midasm_hook]]
 +address = 0x820C2C28
-+name = "ge_coop_option_player"
++name = "ge_coop_option_get_3"
 +registers = ["r3"]
-+[[midasm_hook]]
-+address = 0x820C2C6C
-+name = "ge_coop_option_got_3"
-+registers = ["r3"]
++return_on_true = true
 +[[midasm_hook]]
 +address = 0x820C2C80
 +name = "ge_coop_option_set_3"
 +registers = ["r3", "r4"]
++return_on_true = true
 +[[midasm_hook]]
 +address = 0x820C2CC0
-+name = "ge_coop_option_player"
++name = "ge_coop_option_get_4"
 +registers = ["r3"]
-+[[midasm_hook]]
-+address = 0x820C2D04
-+name = "ge_coop_option_got_4"
-+registers = ["r3"]
++return_on_true = true
 +[[midasm_hook]]
 +address = 0x820C2D18
 +name = "ge_coop_option_set_4"
 +registers = ["r3", "r4"]
++return_on_true = true
 +[[midasm_hook]]
 +address = 0x820C2DF0
-+name = "ge_coop_option_player"
++name = "ge_coop_option_get_5"
 +registers = ["r3"]
-+[[midasm_hook]]
-+address = 0x820C2E34
-+name = "ge_coop_option_got_5"
-+registers = ["r3"]
++return_on_true = true
 +[[midasm_hook]]
 +address = 0x820C2E48
 +name = "ge_coop_option_set_5"
 +registers = ["r3", "r4"]
++return_on_true = true
 +[[midasm_hook]]
 +address = 0x820C2E88
-+name = "ge_coop_option_player"
++name = "ge_coop_option_get_6"
 +registers = ["r3"]
-+[[midasm_hook]]
-+address = 0x820C2ECC
-+name = "ge_coop_option_got_6"
-+registers = ["r3"]
++return_on_true = true
 +[[midasm_hook]]
 +address = 0x820C2EE0
 +name = "ge_coop_option_set_6"
 +registers = ["r3", "r4"]
++return_on_true = true
 +[[midasm_hook]]
 +address = 0x820C2D58
-+name = "ge_coop_option_player"
++name = "ge_coop_option_get_7"
 +registers = ["r3"]
-+[[midasm_hook]]
-+address = 0x820C2D9C
-+name = "ge_coop_option_got_7"
-+registers = ["r3"]
++return_on_true = true
 +[[midasm_hook]]
 +address = 0x820C2DB0
 +name = "ge_coop_option_set_7"
 +registers = ["r3", "r4"]
++return_on_true = true
 +[[midasm_hook]]
 +address = 0x820C2F20
-+name = "ge_coop_option_player"
++name = "ge_coop_option_get_8"
 +registers = ["r3"]
-+[[midasm_hook]]
-+address = 0x820C2F64
-+name = "ge_coop_option_got_8"
-+registers = ["r3"]
++return_on_true = true
 +[[midasm_hook]]
 +address = 0x820C2F78
 +name = "ge_coop_option_set_8"
 +registers = ["r3", "r4"]
++return_on_true = true
 +[[midasm_hook]]
 +address = 0x820C2FB8
-+name = "ge_coop_option_player"
++name = "ge_coop_option_get_9"
 +registers = ["r3"]
-+[[midasm_hook]]
-+address = 0x820C2FFC
-+name = "ge_coop_option_got_9"
-+registers = ["r3"]
++return_on_true = true
 +[[midasm_hook]]
 +address = 0x820C3010
 +name = "ge_coop_option_set_9"
 +registers = ["r3", "r4"]
++return_on_true = true
 +[[midasm_hook]]
 +address = 0x820C3050
-+name = "ge_coop_option_player"
++name = "ge_coop_option_get_12"
 +registers = ["r3"]
-+[[midasm_hook]]
-+address = 0x820C3094
-+name = "ge_coop_option_got_12"
-+registers = ["r3"]
++return_on_true = true
 +[[midasm_hook]]
 +address = 0x820C30A8
 +name = "ge_coop_option_set_12"
 +registers = ["r3", "r4"]
++return_on_true = true
 +# guards tick once per frame, in the first player's view
 +[[midasm_hook]]
 +address = 0x820CFBE8
@@ -377,8 +361,21 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +name = "ge_body_dead_tick"
 +registers = ["r3"]
 +return_on_true = true
++# each co-op player hears sounds from their own position
++[[midasm_hook]]
++address = 0x820CABFC
++name = "ge_coop_listeners"
++registers = []
++[[midasm_hook]]
++address = 0x8214465C
++name = "ge_coop_listeners"
++registers = []
++[[midasm_hook]]
++address = 0x821446C0
++name = "ge_coop_log_listeners"
++registers = ["r9"]
 +# mission scripts: "if Bond is dead" only when everyone is down, "Bond below this height" for the lowest player,
-+# and the ending's checks logged
++# the ending's checks logged, and on the Dam "all objectives completed" is no while a partner is down
 +[[midasm_hook]]
 +address = 0x821359D8
 +name = "ge_coop_script_dead"
@@ -408,6 +405,16 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +address = 0x820BFD2C
 +name = "ge_coop_revive"
 +registers = ["r3"]
++# a downed player's "press start" says to wait for a partner, then how far the revive has come
++[[midasm_hook]]
++address = 0x8213D614
++name = "ge_coop_down_text"
++registers = ["r3"]
++# every co-op player sees "Objective A: Completed / Failed"
++[[midasm_hook]]
++address = 0x820CC53C
++name = "ge_coop_objective_text"
++registers = ["r3"]
 +# players pass through each other (replaces ge_ce_mp_collision, which did this only online)
 +[[midasm_hook]]
 +address = 0x820CDFA4
@@ -418,7 +425,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,851 @@
+@@ -0,0 +1,983 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -444,6 +451,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +#include <deque>
 +#include <map>
 +#include <set>
++#include <string>
 +
 +#include "ge_init.h"  // PPCRegister/PPCContext + generated function decls
 +#include <rex/cvar.h>
@@ -473,6 +481,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +constexpr uint32_t kCurPlayerNum = 0x82F1FC70u;  // player_num
 +constexpr uint32_t kCurPlayerPerm = 0x82F1FC74u;  // g_playerPerm = &g_playerPlayerData[player_num]
 +constexpr uint32_t kStageNum = 0x82423E00u;     // the stage being loaded
++constexpr uint32_t kStageDam = 0x21;            // LEVELID_DAM
 +constexpr uint32_t kGameMode = 0x8272B36Cu;     // 2 = multiplayer (get_selected_num_players reads its count then)
 +constexpr uint32_t kMainPad = 0x8272B3D8u;      // the controller that started the game
 +constexpr uint32_t kBondKIA = 0x82F60FD4u;      // g_isBondKIA: the debrief says "failed" when set
@@ -510,6 +519,8 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +std::deque<uint32_t> g_corpses;  // dead guards kept on the floor (ge_keep_bodies), oldest first
 +uint32_t g_revive[4] = {};    // a dead player's revive progress, in frames
 +bool g_down_told[4] = {};     // their partners were told they are down
++int g_revive_step[4] = {};    // what the nearest partner was last told: 0 nothing, 1 "hold X", 2 "reviving"
++int g_reviver[4] = {-1, -1, -1, -1};  // who is reviving them now
 +// A chr whose script found a player in a room ("if Bond is in the room with pad"): its script follows that player
 +// for a while (a scripted sequence such as Dam's bungee jump checks "Bond" over several ticks).
 +struct Focus {
@@ -580,6 +591,14 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  return pressed;
 +}
 +
++// Whether a controller holds a button down now.
++bool ButtonHeld(uint32_t port, uint16_t mask) {
++  auto* ks = rex::system::kernel_state();
++  auto* is = ks && ks->emulator() ? static_cast<rex::input::InputSystem*>(ks->emulator()->input_system()) : nullptr;
++  rex::input::X_INPUT_STATE st{};
++  return is && is->GetState(port, &st) == X_ERROR_SUCCESS && (st.gamepad.buttons & mask) != 0;
++}
++
 +}  // namespace
 +
 +bool ge_coop_active() { return g_players >= 2; }
@@ -600,7 +619,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  g_tick_frame = ~0u;
 +  g_tick_player = -1;
 +  g_tick_held = false;
-+  for (int i = 0; i < 4; ++i) g_revive[i] = 0, g_down_told[i] = false;
++  for (int i = 0; i < 4; ++i) g_revive[i] = 0, g_down_told[i] = false, g_revive_step[i] = 0, g_reviver[i] = -1;
 +  for (auto& f : g_focus) f = Focus{};
 +  if (!CoopChosen() || stage == kStageTitle || LD32(b, kGameMode) == 2 || b[kNetFlag] != 0 ||
 +      r31.s32 > 1) {
@@ -679,7 +698,6 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +int8_t g_option[4][kOptions] = {};  // 0 off, 1 on, -1 not chosen yet
 +int8_t g_style[4] = {-1, -1, -1, -1};  // control style, -1 not chosen yet
 +bool g_option_init = false;
-+uint32_t g_option_player = 0;  // the player of the getter running now
 +
 +int8_t& Option(uint32_t player, int n) {
 +  if (!g_option_init) {
@@ -711,26 +729,26 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  }
 +}
 +
-+void OptionGot(PPCRegister& r3, int n) {
-+  if (g_players < 2) return;
-+  const int8_t v = Option(g_option_player, n);
-+  r3.u64 = v >= 0 ? uint64_t(v) : uint64_t(OptionDefault(n));
-+}
-+
-+// setter(player r3, value r4): the bit is set when value == 1.
-+void OptionSet(PPCRegister& r3, PPCRegister& r4, int n) {
-+  if (r3.u32 >= 4) return;
-+  Option(r3.u32, n) = r4.u32 == 1 ? 1 : 0;
-+}
-+
 +bool OtherPlayer(uint32_t player) { return g_players >= 2 && player >= 1 && player < uint32_t(g_players); }
++
++// The player an options call is about. The watch's menus run as player 1 whoever opened the watch (player 2's
++// Look Up/Down choice changed player 1's), so while a watch is up its calls are about the player who opened it.
++uint32_t OptionsPlayer(uint32_t player) {
++  if (g_players < 2) return player;
++  const int w = WatchPlayer();
++  return w >= 0 ? uint32_t(w) : player;
++}
++
++int8_t g_told_option[4][kOptions] = {};  // the value last logged for each player's option (0 = none yet)
 +}  // namespace
 +
 +// 0x820EB880, entry of "player's control style" (r3 = player; 0 with no profile): players 2 to 4 get their own, or
 +// player 1's until they choose one in their watch.
 +bool ge_coop_style_get(PPCRegister& r3) {
-+  if (!OtherPlayer(r3.u32)) return false;
-+  int style = g_style[r3.u32];
++  const uint32_t player = OptionsPlayer(r3.u32);
++  r3.u64 = player;
++  if (!OtherPlayer(player)) return false;
++  int style = g_style[player];
 +  if (style < 0) {
 +    uint8_t* b = membase();
 +    const uint32_t prof = FirstProfile(b);
@@ -747,20 +765,47 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +
 +// 0x820EB840, entry of "set the player's control style" (r3 = player, r4 = style): kept here for players 2 to 4.
 +bool ge_coop_style_set(PPCRegister& r3, PPCRegister& r4) {
-+  if (!OtherPlayer(r3.u32)) return false;
-+  g_style[r3.u32] = int8_t(r4.u32 & 7);
-+  REXKRNL_INFO("reEye co-op: player {} control style {}", r3.u32 + 1, r4.u32 & 7);
++  const uint32_t player = OptionsPlayer(r3.u32);
++  r3.u64 = player;
++  if (!OtherPlayer(player)) return false;
++  g_style[player] = int8_t(r4.u32 & 7);
++  REXKRNL_INFO("reEye co-op: player {} control style {}", player + 1, r4.u32 & 7);
 +  return true;
 +}
 +
-+// The getters' entries (r3 = player): 0x820C2C28 (option 3, Look Up/Down: Upright), 0x820C2CC0 (4, auto-aim),
-+// 0x820C2DF0 (5), 0x820C2E88 (6, the crosshair), 0x820C2D58 (7), 0x820C2F20 (8), 0x820C2FB8 (9), 0x820C3050 (0x12).
-+void ge_coop_option_player(PPCRegister& r3) { g_option_player = r3.u32; }
++// The on/off options' getters, getter(player) at 0x820C2C28 (option 3, Look Up/Down: Upright), 0x820C2CC0 (4,
++// auto-aim), 0x820C2DF0 (5), 0x820C2E88 (6, the crosshair), 0x820C2D58 (7), 0x820C2F20 (8), 0x820C2FB8 (9),
++// 0x820C3050 (0x12), and their setters, setter(player, value) 0x58 bytes on. At their entries: players 2 to 4 are
++// answered and kept here whatever profile the game would find for their controller (it found one with Look Up/Down
++// on Reverse, the reason player 2 looked inverted whatever was picked); player 1 goes on to their profile.
++namespace {
++bool OptionGet(PPCRegister& r3, int n) {
++  const uint32_t player = OptionsPlayer(r3.u32);
++  r3.u64 = player;
++  if (!OtherPlayer(player)) return false;
++  const int8_t v = Option(player, n);
++  const int value = v >= 0 ? v : OptionDefault(n);
++  if (g_told_option[player][n] != value + 1) {
++    g_told_option[player][n] = int8_t(value + 1);
++    REXKRNL_INFO("reEye co-op: player {} option {:#x} is {}{}", player + 1, n, value, v >= 0 ? "" : " (player 1's)");
++  }
++  r3.u64 = uint64_t(value);
++  return true;  // return r3
++}
 +
-+// Each getter's "no profile" return (after li r3,0) and each setter's entry.
-+#define GE_COOP_OPTION(n)                                                                     \
-+  void ge_coop_option_got_##n(PPCRegister& r3) { OptionGot(r3, 0x##n); }                       \
-+  void ge_coop_option_set_##n(PPCRegister& r3, PPCRegister& r4) { OptionSet(r3, r4, 0x##n); }
++bool OptionPut(PPCRegister& r3, PPCRegister& r4, int n) {
++  const uint32_t player = OptionsPlayer(r3.u32);
++  r3.u64 = player;
++  if (!OtherPlayer(player)) return false;
++  Option(player, n) = r4.u32 == 1 ? 1 : 0;
++  REXKRNL_INFO("reEye co-op: player {} sets option {:#x} to {}", player + 1, n, r4.u32 == 1 ? 1 : 0);
++  return true;
++}
++}  // namespace
++
++#define GE_COOP_OPTION(n)                                                                           \
++  bool ge_coop_option_get_##n(PPCRegister& r3) { return OptionGet(r3, 0x##n); }                       \
++  bool ge_coop_option_set_##n(PPCRegister& r3, PPCRegister& r4) { return OptionPut(r3, r4, 0x##n); }
 +GE_COOP_OPTION(3)
 +GE_COOP_OPTION(4)
 +GE_COOP_OPTION(5)
@@ -1081,7 +1126,8 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +
 +// 0x82133120, the scripts' "if Bond is in the room with pad" (r3 = chr, r4 = pad; each pair logged once), and
 +// 0x82135B7C, "if all the objectives are completed" (r3 = the answer, r22 = chr; logged when it changes): so a log
-+// shows how a mission's ending went.
++// shows how a mission's ending went. On the Dam the bungee jump asks it: while a co-op partner is down the answer is
++// no, so jumping without them fails the mission (Nico asked).
 +void ge_coop_log_room(PPCRegister& r3, PPCRegister& r4) {
 +  if (g_players < 2) return;
 +  if (!g_room_checks.insert((uint64_t(r3.u32) << 32) | r4.u32).second) return;
@@ -1090,10 +1136,41 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +
 +void ge_coop_log_objectives(PPCRegister& r3, PPCRegister& r22) {
 +  if (g_players < 2) return;
++  uint8_t* b = membase();
++  if (r3.u32 && LD32(b, kStageNum) == kStageDam) {
++    for (int i = 0; i < g_players; ++i) {
++      if (!Alive(b, Player(b, i))) {
++        r3.u64 = 0;  // Dam: jumping with a partner down fails the mission
++        break;
++      }
++    }
++  }
 +  auto it = g_obj_done.find(r22.u32);
 +  if (it != g_obj_done.end() && it->second == r3.u32) return;
 +  g_obj_done[r22.u32] = r3.u32;
 +  REXKRNL_INFO("reEye co-op: chr {:#x} checks \"all objectives completed\": {}", r22.u32, r3.u32 ? "yes" : "no");
++}
++
++// 0x820CABFC, the end of the function that numbers each player's sound listener (player + 0x2150, -1 for none), and
++// 0x8214465C, where the sound update gathers the listeners. That function counts the players of a multiplayer game,
++// 1 in a solo mode, so in co-op only player 1 was numbered; the others kept whatever was there. Nico heard no guards
++// near player 1 once the players were far apart. Every co-op player gets a listener now; each sound is heard from
++// the nearest one (0x821443D0). The listener count is logged when it changes.
++void ge_coop_listeners() {
++  if (g_players < 2) return;
++  uint8_t* b = membase();
++  for (int i = 0; i < g_players; ++i) {
++    const uint32_t p = Player(b, i);
++    if (p) ST32(b, p + 0x2150u, uint32_t(i));
++  }
++}
++
++// 0x821446C0 in the sound update, r9 = the number of listeners it found this frame: logged when it changes.
++void ge_coop_log_listeners(PPCRegister& r9) {
++  static int32_t was = -1;
++  if (g_players < 2 || r9.s32 == was) return;
++  was = r9.s32;
++  REXKRNL_INFO("reEye co-op: {} sound listeners", r9.s32);
 +}
 +
 +// 0x82130278 and 0x8211E94C, before chrlvActionTick(r3 = chr): a guard's AI and actions aim at "the current player"
@@ -1206,8 +1283,9 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +}
 +
 +// 0x820BFD2C, a dead co-op player's screen has faded out and multiplayer's rule asks whether they pressed a button to
-+// come back (r3). In co-op they stay down until a live partner stands next to their body for 2.5 seconds; then they
-+// come back there (ge_coop_respawn). If everyone is down, the mission fails (ge_coop_dead).
++// come back (r3). In co-op they stay down until a live partner stands next to their body and holds Cross (X) for 2.5
++// seconds; then they come back there (ge_coop_respawn). Letting go starts it over. If everyone is down, the mission
++// fails (ge_coop_dead).
 +void ge_coop_revive(PPCRegister& r3) {
 +  if (g_players < 2) return;
 +  r3.u64 = 0;
@@ -1225,20 +1303,31 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +    }
 +  }
 +  const float x = LDF32(b, body + kOffPos), y = LDF32(b, body + kOffPos + 4), z = LDF32(b, body + kOffPos + 8);
-+  int helper = -1;
++  int near = -1, helper = -1;
 +  for (int i = 0; i < g_players && helper < 0; ++i) {
 +    const uint32_t p = Player(b, i);
 +    if (i == me || !Alive(b, p)) continue;
 +    const uint32_t prop = LD32(b, p + kOffProp);
 +    const float dx = LDF32(b, prop + kOffPos) - x, dy = LDF32(b, prop + kOffPos + 4) - y,
 +                dz = LDF32(b, prop + kOffPos + 8) - z;
-+    if (dx * dx + dz * dz <= kReviveReach * kReviveReach && dy * dy <= kReviveReach * kReviveReach) helper = i;
++    if (dx * dx + dz * dz > kReviveReach * kReviveReach || dy * dy > kReviveReach * kReviveReach) continue;
++    if (near < 0) near = i;
++    if (ButtonHeld(g_ports[i], rex::input::X_INPUT_GAMEPAD_A)) helper = i;
 +  }
++  if (helper < 0 || helper != g_reviver[me]) g_revive[me] = 0;
++  g_reviver[me] = helper;
 +  if (helper < 0) {
-+    g_revive[me] = 0;
++    if (near < 0) {
++      g_revive_step[me] = 0;
++    } else if (g_revive_step[me] != 1) {
++      g_revive_step[me] = 1;
++      std::snprintf(text, sizeof text, "HOLD X TO REVIVE PLAYER %d", me + 1);
++      TellPlayer(near, text);
++    }
 +    return;
 +  }
-+  if (g_revive[me] == 0) {
++  if (g_revive_step[me] != 2) {
++    g_revive_step[me] = 2;
 +    std::snprintf(text, sizeof text, "REVIVING PLAYER %d...", me + 1);
 +    TellPlayer(helper, text);
 +  }
@@ -1246,10 +1335,60 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  if (g_revive[me] < kReviveFrames) return;
 +  g_revive[me] = 0;
 +  g_down_told[me] = false;
++  g_revive_step[me] = 0;
++  g_reviver[me] = -1;
 +  std::snprintf(text, sizeof text, "PLAYER %d IS BACK UP", me + 1);
 +  TellPlayer(helper, text);
 +  REXKRNL_INFO("reEye co-op: player {} revived by player {}", me + 1, helper + 1);
 +  r3.u64 = 1;
++}
++
++// 0x8213D614, multiplayer's "press start" under a dead player's view, just loaded (r3, a wide string). In co-op
++// Start doesn't bring them back, so it says what does, and how far a partner's revive has come.
++void ge_coop_down_text(PPCRegister& r3) {
++  if (g_players < 2) return;
++  static uint32_t buffer[4] = {};
++  uint8_t* b = membase();
++  const int me = int(LD32(b, kCurPlayerNum));
++  if (me < 0 || me >= g_players || Alive(b, Player(b, me))) return;
++  char text[96];
++  const int helper = g_reviver[me];
++  if (helper >= 0 && helper < g_players) {
++    const uint32_t done = g_revive[me] >= kReviveFrames ? 100 : g_revive[me] * 100 / kReviveFrames;
++    std::snprintf(text, sizeof text, "PLAYER %d IS REVIVING YOU %u%%\n", helper + 1, unsigned(done));
++  } else {
++    std::snprintf(text, sizeof text, "YOU ARE DOWN\nWAIT FOR A PARTNER TO REVIVE YOU\n");
++  }
++  const uint32_t msg = MenuText(buffer[me], text, 0);
++  if (msg) r3.u64 = msg;
++}
++
++// 0x820CC53C, display_objective_status_text_on_status_change(): an objective's status changed, and
++// hudmsgBottomShow(r3) shows "Objective A: Completed" to the player whose HUD noticed it first (a multiplayer
++// game gives each player their own messages). In co-op every player gets it.
++void ge_coop_objective_text(PPCRegister& r3) {
++  if (g_players < 2) return;
++  PPCContext* ctx = rex::runtime::ThreadState::Get()->context();
++  if (!ctx) return;
++  uint8_t* b = membase();
++  const uint32_t msg = r3.u32;
++  std::string ascii;
++  for (uint32_t i = 0; i < 60; ++i) {
++    const uint16_t c = uint16_t(b[msg + 2 * i] << 8 | b[msg + 2 * i + 1]);
++    if (!c) break;
++    ascii += c == '\n' ? ' ' : c < 0x80 ? char(c) : '?';
++  }
++  const int cur = int(LD32(b, kCurPlayerNum));
++  REXKRNL_INFO("reEye co-op: objective message \"{}\" for every player", ascii);
++  const PPCContext saved = *ctx;
++  for (int i = 0; i < g_players; ++i) {
++    if (i == cur) continue;
++    SetCurPlayer(b, i);
++    ctx->r3.u64 = msg;
++    sub_820B4260(*ctx, b);
++  }
++  SetCurPlayer(b, cur);
++  *ctx = saved;
 +}
 +
 +// 0x820CDFA4 in the prop collision-size dispatcher, a player's prop (it replaces GoldenEye-Recomp's hook there,

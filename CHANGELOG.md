@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.23
+## 0.2.24
 
 - **Frigate's sea with the remastered graphics (a test).** The game draws the water plane only with its classic
   sky, which runs only in classic graphics; the remastered graphics have nothing for the water, so the sea was a

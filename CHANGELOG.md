@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.8
+
+- **Dam's ending in co-op, again.** The ending script checks "is Bond dead" every tick before it waits for Bond on
+  the bungee, and leaves for good when the answer is yes. In co-op that was asked about whichever player the script
+  had, so a player who went down for a moment (waiting for a revive) ended it, and the jump never started. Scripts now
+  hear "dead" only when everyone is down, and "Bond is below this height" goes by the lowest live player. The log now
+  says which room checks the scripts run and whether "all objectives completed" said yes, so a log of a failed
+  ending shows why.
+- **Player 2's controls match player 1's.** The control style (which stick moves and which looks) is kept in the
+  controller's profile too, and only the first controller has one: players 2 to 4 always had style 0 whatever player 1
+  used, and the watch's control-style option changed nothing for them. Each now has their own style and on/off
+  options, and until they pick one they have player 1's (Look Up/Down, auto-aim, the crosshair, aim control...).
+
 ## 0.2.7
 
 - **Dead guards stay on the floor** until the mission ends, in solo and co-op (`ge_keep_bodies`, on by default). The

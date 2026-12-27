@@ -104,8 +104,9 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   0x820C2C28 (3, Look Up/Down: Upright), 0x820C2CC0 (4, auto-aim), 0x820C2DF0 (5), 0x820C2E88 (6, crosshair),
   0x820C2D58 (7), 0x820C2F20 (8), 0x820C2FB8 (9), 0x820C3050 (0x12), each with a setter(player, value) 0x58 bytes
   on. Only the first controller has a profile, so for the other players the hooks keep the setters' values and
-  answer the getters' "no profile" return (getter + 0x44) with them: Upright (`ge_look_upright`), auto-aim and the
-  crosshair on until the player picks.
+  answer the getters' "no profile" return (getter + 0x44) with them, player 1's values (bits of the words at profile
+  + 0x298) until the player picks. The control style (profile halfword + 0x31C, bits 8-10; 0 with no profile) is
+  answered the same way at the getter 0x820EB880 and the setter 0x820EB840 for players 2 to 4.
 - **The sky** (0x821181DC): the frame's sky and fog setup reads the current player once (Dam's fog follows height);
   in co-op it reads player 1.
 - **No multiplayer pause menu** (0x8213C158, its tick, with the count in r26).
@@ -125,6 +126,10 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   chrlvTickDead (0x82123C20, the 90-frame fade that frees the slot) is skipped for marked guards, unless fewer than
   4 of `g_ChrSlots` (0x830612F4, count 0x830612F8, 0x2A4 each, free when ->model at +0x1C is 0) are free, when the
   oldest one fades. The AI command's fade (0x8212B928) is unchanged.
+- **Mission scripts**: "if Bond is dead" (0x821359D8, the current player's `bonddead`) is true only when every
+  player is down; "if Bond's y is below" (0x8213541C) compares the lowest live player. Dam's ending script
+  checks the first every tick and leaves for good on it. "Bond in the room with pad" (0x82133120, each chr and pad
+  once) and "all objectives completed" (0x82135B7C, on change) are logged.
 - **Down and back** (0x820BF668 in `mp_respawn_handler`, 0x820BFC3C, 0x820BFD2C): a dead player waits as in
   multiplayer, but comes back only when a live partner has stood within 200 units of the body for 150 frames (in
   place of multiplayer's button press), next to a partner. `g_isBondKIA` is cleared while a partner stands; the

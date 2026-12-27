@@ -315,3 +315,5 @@ mission). It applies after `goldeneye-coop.patch` and touches it in one place: a
 - `ge_bots_stage` and the campaign start missions through the main loop's next stage (0x82423DFC). They also
   set what the menus have selected (stage 0x8272B370, entry 0x8272B374, difficulty 0x8272B378): the end of a mission
   reads that again to save its time and to fill the report page.
+- **No vibration** (0x824083A4, where the game's `XInputSetState` calls the system): the motor speeds are zeroed for a
+  controller a bot plays with, unless `ge_bots_vibration` is on. `ge_bots_still(port)` tells which those are.

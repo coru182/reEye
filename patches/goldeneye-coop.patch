@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,350 @@
+@@ -310,3 +310,358 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -353,6 +353,14 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +registers = ["r11"]
 +# a dead co-op player comes back only when a partner revives them
 +[[midasm_hook]]
++address = 0x820BFC24
++name = "ge_coop_body_fade"
++registers = ["f2"]
++[[midasm_hook]]
++address = 0x820CBBE4
++name = "ge_coop_radar_dead"
++registers = ["r10"]
++[[midasm_hook]]
 +address = 0x820BFD2C
 +name = "ge_coop_revive"
 +registers = ["r3"]
@@ -366,7 +374,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,609 @@
+@@ -0,0 +1,629 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -909,6 +917,26 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  ctx->r3.u64 = msg;
 +  sub_820B4260(*ctx, b);
 +  SetCurPlayer(b, cur);
++}
++
++// 0x820BFC24, a dead player's death animation is over: currentPlayerStartChrFade(120 frames, to f2 = 0) fades their
++// body out, as multiplayer does before the respawn. In co-op the body stays (fades "to" fully visible) while a partner
++// can come and revive them.
++void ge_coop_body_fade(PPCRegister& f2) {
++  if (g_players < 2) return;
++  uint8_t* b = membase();
++  for (int i = 0; i < g_players; ++i) {
++    if (Alive(b, Player(b, i))) {
++      f2.f64 = 1.0;
++      return;
++    }
++  }
++}
++
++// 0x820CBBE4, the radar, before it skips a partner who is dead (r10 = their bonddead): in co-op a downed partner stays
++// on it, at their body.
++void ge_coop_radar_dead(PPCRegister& r10) {
++  if (g_players >= 2) r10.u64 = 0;
 +}
 +
 +// 0x820BFD2C, a dead co-op player's screen has faded out and multiplayer's rule asks whether they pressed a button to

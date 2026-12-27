@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,566 @@
+@@ -310,3 +310,571 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -559,6 +559,11 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +name = "ge_coop_has_item"
 +registers = ["r31"]
 +jump_address_on_true = 0x821321D4
++# co-op: "this item was thrown and lies still" = not the one in a player's hands (Surface 2's remote mine)
++[[midasm_hook]]
++address = 0x8213318C
++name = "ge_coop_thrown_item"
++registers = ["r3", "r31"]
 +# co-op: "Bond nearer to / farther from pad" = the nearest live player (background scripts then follow that player)
 +[[midasm_hook]]
 +address = 0x82133044
@@ -582,7 +587,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,1793 @@
+@@ -0,0 +1,1816 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -1425,6 +1430,29 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +    }
 +  }
 +  return false;
++}
++
++// 0x8213318C, the scripts' "if this item was thrown and lies still" (r3 = what weaponFindThrown 0x820DC8E0 found, r31 =
++// the command: item, label). The search goes through every prop and what hangs from it. In solo nobody sees Bond's
++// body; in co-op the players have one, with the item in its hand, and that counted as thrown: on Surface 2 the
++// helicopter's objective failed as soon as a player took a remote mine out. Items in a player's hands don't count.
++uint32_t ThrownItem(uint8_t* b, uint32_t prop, uint32_t item, int depth) {
++  for (int n = 0; prop && n < 2000; prop = LD32(b, prop + 0x28u), ++n) {
++    bool player = false;
++    for (int i = 0; i < g_players && depth == 0; ++i) player = player || prop == LD32(b, Player(b, i) + kOffProp);
++    if (player) continue;
++    const uint32_t obj = LD32(b, prop + 8u);
++    if (b[prop] == 4 && obj && b[obj + 0x80u] == item && (LD32(b, obj + 0x64u) & 0x80u) == 0) return obj;
++    if (depth < 4)
++      if (const uint32_t found = ThrownItem(b, LD32(b, prop + 0x24u), item, depth + 1)) return found;
++  }
++  return 0;
++}
++
++void ge_coop_thrown_item(PPCRegister& r3, PPCRegister& r31) {
++  if (g_players < 2 || r3.u32 == 0) return;
++  uint8_t* b = membase();
++  r3.u64 = ThrownItem(b, LD32(b, 0x82F3038Cu), b[r31.u32 + 1], 0);
 +}
 +
 +// 0x82133044 and 0x821330A8, the scripts' "if Bond is nearer to / farther from this pad than" (f1 = the current

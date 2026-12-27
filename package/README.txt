@@ -29,21 +29,25 @@ Split screen (up to 4 players): sign a PS5 user in on each extra controller (pre
 a guest is fine). Controllers 2 to 4 go to those users in turn.
 Co-op missions (experimental): with two or more controllers on when a solo mission starts, it is played in split
 screen, one player per controller. Guards go after the nearest player. A player who goes down stays down until a partner
-next to them holds Cross for 2.5 seconds; the mission fails only when everyone is down at once. On the main menu (SELECT
-MISSION, or CO-OP MISSION) or the difficulty menu, Triangle switches between one player (the default) and co-op, and in
-co-op Square turns friendly fire on or off. A revived player keeps what they had. Start opens the
+next to them holds Cross for 2.5 seconds (Co-op settings: 1 or 5); the mission fails only when everyone is down at once. On the main menu (SELECT
+MISSION, or CO-OP MISSION) or the difficulty menu, Triangle switches between one player and co-op (co-op first when two or more controllers are on), and
+Help & Options > Co-op settings has friendly fire, the split screen (top and bottom or side by side), the revive
+time, hat pickup and dead guards (saved to ge.toml). A revived player keeps what they had. Start opens the
 watch for the player who presses it, full screen; they use it with their own controller and only they can close it.
 
 Settings
 --------
 Put them in /data/reeye/ge.toml (create it over FTP), one "name = value" per line. They apply at the next start.
+Co-op settings (Help & Options) rewrites the file when you change something there (values kept, comments not).
   resolution_scale = 3          the game draws at 1280x720 times this: 3 = 4K (default), 2 = 1440p, 1 = 720p
   ps5_output_height = 2160      the picture sent to the TV: 2160 (default), 1440 or 1080
   ge_look_upright = true        Look Up/Down set to Upright (default); false keeps the game's own setting
-  ge_coop = false               the menus start on one player (default); true = on co-op
+  ge_coop = true                the menus start on co-op with 2+ controllers on (default); false = on one player
   ge_friendly_fire = true       co-op players' shots hurt each other (default); false = they don't
   ge_hat_pickup = true          in co-op, Cross next to a hat shot off a guard puts it on (default); false = off
   ge_coop_players = 4           the most players in a co-op mission (2 to 4)
+  ge_coop_vertical = false      two-player co-op split side by side (true) or top and bottom (false, default)
+  ge_coop_revive_frames = 150   how long a revive takes, in frames (60 a second)
   ge_keep_bodies = true         dead guards stay on the floor until the mission ends; false = they fade out
   ge_late_flip = true           a frame slower than 1/60 s shows as soon as it is ready; false = busy scenes
                                 drop from 60 to 30 fps

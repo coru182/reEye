@@ -1,0 +1,240 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index f3e1774..16c0d69 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -16,6 +16,7 @@ include(generated/rexglue.cmake)
+ set(GE_SOURCES
+     src/main.cpp
+     src/ge_hooks.cpp
++    src/ge_perf.cpp
+     src/ge_menu.cpp
+     src/ge_postfx.cpp
+     src/ge_username.cpp
+diff --git a/ge_config.toml b/ge_config.toml
+index ff680d1..bd80a97 100644
+--- a/ge_config.toml
++++ b/ge_config.toml
+@@ -56,6 +56,32 @@ address = 0x82199944
+ name = "ge_diag_vdswap"
+ registers = ["r31", "r30"]
+ after_instruction = true
++# reEye: frame rate (src/ge_perf.cpp)
++[[midasm_hook]]
++address = 0x8219916C
++name = "ge_late_flip"
++registers = ["r8", "r26"]
++after_instruction = false
++[[midasm_hook]]
++address = 0x82198A90
++name = "ge_perf_wait_begin"
++after_instruction = false
++[[midasm_hook]]
++address = 0x82198AC0
++name = "ge_perf_wait_end"
++after_instruction = false
++[[midasm_hook]]
++address = 0x82189DE0
++name = "ge_perf_limiter_begin"
++after_instruction = false
++[[midasm_hook]]
++address = 0x82189E0C
++name = "ge_perf_limiter_end"
++after_instruction = false
++[[midasm_hook]]
++address = 0x82199948
++name = "ge_perf_present"
++after_instruction = false
+ [[midasm_hook]]
+ address = 0x8209F5F0
+ name = "ge_hook_830E0670"
+diff --git a/src/ge_perf.cpp b/src/ge_perf.cpp
+new file mode 100644
+index 0000000..2b7794b
+--- /dev/null
++++ b/src/ge_perf.cpp
+@@ -0,0 +1,185 @@
++// reEye: frame rate in busy scenes.
++//
++// 1. Late frames are shown at once (ge_late_flip). The game's Direct3D shows a frame at a vertical blank, 60 a
++//    second. A frame that misses its blank waits for the next one, so frames that take 17 ms are shown every 33 ms:
++//    the frame rate falls from 60 straight to 30. The swap callback (0x821990B8, on the GPU's swap interrupt) has a
++//    rule for this, Direct3D's "present immediate threshold": a late frame is shown at once when no more than that
++//    percentage of the refresh has gone by. Here it always is. On-time frames still wait for their blank (the 60 fps
++//    limit), the mission's clock counts real time (0x82189E1C), and the picture doesn't tear: the presenter only
++//    ever shows whole frames.
++//
++// 2. A line a second in the log while the game runs under 57 fps (every 10 s otherwise), "reEye perf", with where
++//    the time went: the game's own code, the GPU command thread or the GPU. PS5 only (reeye_perf.h).
++//
++// Addresses are the XBLA default.xex's.
++
++#include <atomic>
++#include <cstdint>
++#include <cstring>
++#include <ctime>
++#include <string>
++
++#include "ge_init.h"  // PPCRegister + generated function decls
++#include <rex/cvar.h>
++#include <rex/graphics/reeye_perf.h>
++#include <rex/hook.h>
++#include <rex/logging.h>
++#include <rex/runtime.h>
++#include <rex/system/kernel_state.h>
++#include <rex/system/xmemory.h>
++
++REXCVAR_DEFINE_BOOL(ge_late_flip, true, "Graphics",
++                    "Show a frame that took longer than 1/60 s at once, instead of holding it until the next 1/60 s "
++                    "(which halves the frame rate)");
++
++namespace {
++namespace perf = rex::graphics::reeye_perf;
++
++constexpr uint32_t kPlayers = 0x82F1FA98u;   // g_playerPointers[4]
++constexpr uint32_t kStage = 0x82423E00u;     // the stage's number
++constexpr uint32_t kChrSlots = 0x830612F4u;  // g_ChrSlots, 0x2A4 each, free when the model (+0x1C) is 0
++constexpr uint32_t kChrCount = 0x830612F8u;
++constexpr uint8_t kActDead = 5;              // a chr's action (+7): dead, on the floor
++
++std::atomic<uint32_t> g_late_flips{0};
++
++uint32_t LD32(const uint8_t* b, uint32_t ga) {
++  uint32_t v;
++  std::memcpy(&v, b + ga, 4);
++  return __builtin_bswap32(v);
++}
++
++// The calling thread's CPU time in ns, 0 if the system doesn't say.
++uint64_t ThreadCpu() {
++#if REX_PLATFORM_PS5 && defined(CLOCK_THREAD_CPUTIME_ID)
++  timespec ts{};
++  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0) {
++    return uint64_t(ts.tv_sec) * 1000000000u + uint64_t(ts.tv_nsec);
++  }
++#endif
++  return 0;
++}
++
++// The waits of the thread that hits the hooks. Only the game's own thread presents, so the totals of any other
++// thread that waits for the GPU are never read.
++struct Waits {
++  uint64_t gpu_begin = 0, gpu_ns = 0;          // Direct3D waiting for the GPU
++  uint64_t limiter_begin = 0, limiter_ns = 0;  // the main loop waiting for the next 1/60 s
++};
++thread_local Waits t_waits;
++
++struct Window {
++  uint64_t start = 0, last_present = 0, last_report = 0;
++  uint64_t cpu_start = 0, worst_ns = 0;
++  uint32_t frames = 0;
++};
++Window g_window;  // the game's thread only
++
++std::string Scene() {
++  const uint8_t* b = rex::system::kernel_state()->memory()->virtual_membase();
++  int players = 0;
++  for (uint32_t i = 0; i < 4; ++i) players += LD32(b, kPlayers + 4 * i) ? 1 : 0;
++  int chrs = 0, dead = 0;
++  const uint32_t slots = LD32(b, kChrSlots), count = LD32(b, kChrCount);
++  // no level loaded, or one being loaded
++  if (slots >= 0x82000000u && slots < 0x84000000u && count <= 256) {
++    for (uint32_t i = 0; i < count; ++i) {
++      const uint32_t chr = slots + 0x2A4u * i;
++      if (!LD32(b, chr + 0x1C)) continue;
++      ++chrs;
++      dead += b[chr + 7] == kActDead ? 1 : 0;
++    }
++  }
++  return fmt::format("stage {:#x}, {} players, {} characters ({} dead)", LD32(b, kStage), players, chrs, dead);
++}
++
++void Report(uint64_t now, uint64_t cpu) {
++  auto& c = perf::g_counters;
++  const double frames = double(g_window.frames);
++  const auto ms = [frames](uint64_t ns) { return double(ns) / 1e6 / frames; };  // per frame
++  const auto take = [](auto& counter) { return counter.exchange(0, std::memory_order_relaxed); };
++
++  const uint64_t wall = now - g_window.start;
++  const uint64_t idle = take(c.idle_ns), throttle = take(c.throttle_ns), reg_wait = take(c.reg_wait_ns);
++  const uint64_t fence = take(c.fence_ns), query = take(c.query_ns), pipeline = take(c.pipeline_ns);
++  const uint64_t gpu = take(c.gpu_ns);
++  const uint32_t gpu_samples = take(c.gpu_samples), drains = take(c.drains), draws = take(c.draws);
++  const uint32_t copies = take(c.copies), submissions = take(c.submissions), queries = take(c.queries);
++  const uint32_t pipelines = take(c.pipelines), late = take(g_late_flips);
++
++  const double fps = frames * 1e9 / double(wall);
++  if (fps >= 57.0 && now - g_window.last_report < 10'000'000'000u) return;
++  g_window.last_report = now;
++
++  const auto rest = [wall](uint64_t waits) { return waits < wall ? wall - waits : uint64_t(0); };
++  const std::string cpu_text =
++      cpu > g_window.cpu_start ? fmt::format("{:.1f}", ms(cpu - g_window.cpu_start)) : std::string("?");
++  const std::string gpu_text = gpu_samples ? fmt::format("{:.1f}", ms(gpu)) : std::string("?");
++  REXLOG_INFO(
++      "reEye perf: {:.1f} fps, worst frame {:.0f} ms, {} shown late | ms per frame: game {:.1f} (cpu {}), GPU thread "
++      "{:.1f}, GPU {} | waits: game for GPU {:.1f}, game limiter {:.1f}, GPU thread idle {:.1f}, throttle {:.1f}, "
++      "vblank {:.1f}, fence {:.1f} | per frame: {:.0f} draws, {:.0f} copies, {:.1f} submits, {:.1f} queries "
++      "({:.1f} ms), {:.0f} drains | {} pipelines built ({:.0f} ms) | {}",
++      fps, double(g_window.worst_ns) / 1e6, late, ms(rest(t_waits.gpu_ns + t_waits.limiter_ns)), cpu_text,
++      ms(rest(idle + throttle + reg_wait + fence)), gpu_text, ms(t_waits.gpu_ns), ms(t_waits.limiter_ns), ms(idle),
++      ms(throttle), ms(reg_wait), ms(fence), draws / frames, copies / frames, submissions / frames, queries / frames,
++      ms(query), drains / frames, pipelines, double(pipeline) / 1e6, Scene());
++}
++
++}  // namespace
++
++// 0x8219916C in the swap callback, `cmplw r8, r26`: the frame is late. r8 is how much of the refresh has gone by, in
++// percent, r26 the threshold up to which it is shown now.
++void ge_late_flip(PPCRegister& r8, PPCRegister& r26) {
++  static std::atomic<bool> told{false};
++  if (!told.exchange(true, std::memory_order_relaxed)) {
++    REXLOG_INFO("reEye: first late frame, {}% into the refresh; the game shows it at once up to {}% (ge_late_flip {})",
++                r8.u32, r26.u32, REXCVAR_GET(ge_late_flip) ? "on: always" : "off");
++  }
++  if (r8.u32 <= r26.u32 || !REXCVAR_GET(ge_late_flip)) return;
++  r26.u64 = r8.u32;
++  g_late_flips.fetch_add(1, std::memory_order_relaxed);
++}
++
++// 0x82198A90 and 0x82198AC0: the functions that begin and end each of Direct3D's waits for the GPU.
++void ge_perf_wait_begin() {
++  if constexpr (perf::kEnabled) t_waits.gpu_begin = perf::Now();
++}
++void ge_perf_wait_end() {
++  if constexpr (perf::kEnabled) {
++    if (t_waits.gpu_begin) t_waits.gpu_ns += perf::Now() - t_waits.gpu_begin;
++    t_waits.gpu_begin = 0;
++  }
++}
++
++// 0x82189DE0 and 0x82189E0C: around the main loop's busy wait for the next 1/60 s.
++void ge_perf_limiter_begin() {
++  if constexpr (perf::kEnabled) t_waits.limiter_begin = perf::Now();
++}
++void ge_perf_limiter_end() {
++  if constexpr (perf::kEnabled) {
++    if (t_waits.limiter_begin) t_waits.limiter_ns += perf::Now() - t_waits.limiter_begin;
++    t_waits.limiter_begin = 0;
++  }
++}
++
++// 0x82199948, a frame handed to the GPU.
++void ge_perf_present() {
++  if constexpr (perf::kEnabled) {
++    auto& w = g_window;
++    const uint64_t now = perf::Now();
++    if (w.start) {
++      ++w.frames;
++      if (now - w.last_present > w.worst_ns) w.worst_ns = now - w.last_present;
++    }
++    w.last_present = now;
++    if (w.start && now - w.start < 1'000'000'000u) return;
++    const uint64_t cpu = ThreadCpu();
++    if (w.start) Report(now, cpu);
++    w.start = now;
++    w.cpu_start = cpu;
++    w.worst_ns = 0;
++    w.frames = 0;
++    t_waits.gpu_ns = t_waits.limiter_ns = 0;
++  }
++}

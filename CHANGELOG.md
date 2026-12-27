@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.15
+
+- **Busy scenes no longer fall from 60 straight to 30 fps.** When a frame took a little longer than 1/60 s, the game held it until
+  the next 1/60 s, so a scene that could run at 55 fps ran at 30. Now a late frame is shown as soon as it is ready.
+  The 60 fps limit and the game's speed are unchanged. `ge_late_flip = false` brings the old behavior back.
+- **The log says what slows the game down.** While the frame rate is under 57 fps, a `reEye perf` line a second gives
+  the time spent by the game's code, the GPU command thread and the GPU, what each waited for, and how much was on
+  screen (every 10 s otherwise).
+
 ## 0.2.14
 
 - **Picking up hats works.** 0.2.11 only looked for hats among the ones the game creates during play, but the

@@ -42,6 +42,18 @@ builds for Linux. See `docs/PORTING.md`.
 - `cmake/rexglue_helpers.cmake`: the game target takes `REXGLUE_PS5_HOST_SOURCES` (reEye's `ps5/app_ps5.cpp`) in
   place of the GTK entry point.
 
+## rexglue-perf.patch
+
+The numbers behind the log's `reEye perf` line (`goldeneye-perf.patch`), counted only on the PS5.
+
+- `rex/graphics/reeye_perf.h`: the counters, and a clock on the CPU's own counter (`sceKernelReadTsc`): on the PS5
+  each `clock_gettime` is a system call of about 20 us.
+- `graphics/command_processor.cpp`: the GPU command thread's waits: for commands, the pause after each ring drain
+  (`ge_gpu_throttle_us`) and `WAIT_REG_MEM` (mostly the swap waiting for the vblank).
+- `graphics/vulkan/command_processor.cpp`: draws, copies, submissions, occlusion queries (each waits for the whole
+  GPU), waits for fences, and the GPU's own time from two timestamps around each submission.
+- `graphics/vulkan/pipeline_cache.cpp`: pipelines built and the time they took.
+
 ## ffmpeg-ps5.patch
 
 - `config_ps5_x86_64.h`: FFmpeg's Linux x86-64 configuration without what FreeBSD lacks (`malloc.h`, `memalign`,
@@ -65,6 +77,22 @@ builds for Linux. See `docs/PORTING.md`.
   `[0x83088228] + 0x298` (the mousehook's `LookUpright`, "non-inverted"). Set when the settings appear or are
   rewritten as a whole (other bits change), and once at the first mission; a change of that bit alone is the player
   using the option and is kept. Each change is logged (`reEye: Look Up/Down set to Upright`).
+
+## goldeneye-perf.patch
+
+`src/ge_perf.cpp` and its hooks in `ge_config.toml` (after `ge_diag_vdswap`).
+
+- **Late frames are shown at once** (`ge_late_flip`, 0x8219916C). The game's Direct3D paces frames in its swap callback
+  (0x821990B8, on the GPU's swap interrupt): the frame's target is the last one's vblank + 1. When that vblank has
+  gone by, it compares how much of the refresh has passed (r8, percent) with the "present immediate threshold" (r26,
+  the low byte of the swap's argument), and above it the frame waits for the next vblank, while the GPU command
+  thread sits in `WAIT_REG_MEM`. A 17 ms frame took 33 ms. The hook raises the threshold for late frames; frames on
+  time still wait for their vblank. The main loop (0x821898D0) counts ticks from the clock (0x82189E1C), so the
+  game's speed doesn't depend on it.
+- **The `reEye perf` line** (PS5 only), at each present (0x82199948): once a second under 57 fps, every 10 s
+  otherwise. The game's time is the frame minus Direct3D's waits for the GPU (0x82198A90 begins and 0x82198AC0 ends
+  each) and the main loop's 60 fps limiter (0x82189DE0 to 0x82189E0C); `cpu` is what its thread really ran. The GPU
+  command thread's time is the frame minus its waits.
 
 ## goldeneye-coop.patch
 

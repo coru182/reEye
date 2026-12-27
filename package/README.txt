@@ -45,6 +45,8 @@ Put them in /data/reeye/ge.toml (create it over FTP), one "name = value" per lin
   ge_hat_pickup = true          in co-op, Cross next to a hat shot off a guard puts it on (default); false = off
   ge_coop_players = 4           the most players in a co-op mission (2 to 4)
   ge_keep_bodies = true         dead guards stay on the floor until the mission ends; false = they fade out
+  ge_late_flip = true           a frame slower than 1/60 s shows as soon as it is ready; false = busy scenes
+                                drop from 60 to 30 fps
   async_shader_compilation = false
                                 true compiles shaders in the background (no pauses, but frames that need one
                                 are skipped)

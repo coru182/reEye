@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.25
+
+- **Frigate's bombs in co-op blew up when defused.** The bomb's script checks that Bond holds the bomb defuser after
+  someone uses it on the bomb, and in co-op it looked at one player only, often the one who wasn't defusing. Now a
+  player holding the defuser counts (the same for the other gadgets used on things: door decoder, explosive floppy,
+  data thief, DAT tape). Using the action button on a bomb, instead of firing the defuser at it, still sets it
+  off, as in the original.
+- Frigate on 00 Agent needs all five hostages to escape, so one dead hostage fails "Rescue hostages". That is the
+  original rule (Secret Agent counts one hostage as already rescued, Agent three), so it stays.
+
 ## 0.2.24
 
 - **Frigate's sea with the remastered graphics (a test).** The game draws the water plane only with its classic

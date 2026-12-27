@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,551 @@
+@@ -310,3 +310,557 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -553,6 +553,12 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +name = "ge_body_gone"
 +registers = ["r3"]
 +jump_address_on_true = 0x821321D4
++# co-op: "Bond holds the bomb defuser" (and the other marking gadgets) = any live player (Frigate's bombs)
++[[midasm_hook]]
++address = 0x82133224
++name = "ge_coop_has_item"
++registers = ["r31"]
++jump_address_on_true = 0x821321D4
 +# remastered graphics: draw the classic water plane on water stages (ge_remaster_water)...
 +[[midasm_hook]]
 +address = 0x8209ECFC
@@ -567,7 +573,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,1729 @@
+@@ -0,0 +1,1752 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -1387,6 +1393,29 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +      return;
 +    }
 +  }
++}
++
++// 0x82133224, the scripts' "if Bond has this item in hand" (r31 = the command: item, label). It reads the current
++// player's hands. Frigate's bombs are defused when a player uses the bomb defuser on one: that player's gun tick
++// marks the bomb, and the bomb's script, run later with another player current, then checks that Bond holds the
++// defuser. In co-op it checked whoever was current, often the partner, and blew the bomb up. For the gadgets that
++// mark what they're used on (door decoder, bomb defuser, explosive floppy, data thief, DAT tape), any live player
++// holding it counts. Other items (the guards' reactions to Bond's gun) still read the current player.
++bool ge_coop_has_item(PPCRegister& r31) {
++  if (g_players < 2) return false;
++  uint8_t* b = membase();
++  const uint32_t item = b[r31.u32 + 1];
++  if (item != 0x26 && item != 0x27 && item != 0x32 && item != 0x37 && item != 0x49) return false;
++  for (int i = 0; i < g_players; ++i) {
++    const uint32_t p = Player(b, i);
++    if (!Alive(b, p)) continue;
++    for (uint32_t hand = 0; hand < 2; ++hand) {
++      if (LD32(b, p + 0x928u + hand * 0x3A8u) != item) continue;
++      REXKRNL_INFO("reEye co-op: a script asks if Bond holds item {:#x}: player {} does", item, i + 1);
++      return true;
++    }
++  }
++  return false;
 +}
 +
 +// 0x8213541C, the scripts' "if Bond is below this height" (f0 = the current player's y, compared with f31): in

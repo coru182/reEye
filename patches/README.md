@@ -221,6 +221,11 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   Frigate's escape has that shape), co-op answers "not seen".
 - **Kept bodies count as gone** (0x82132200, jump 0x821321D4, the script command 0x31 "if chr doesn't exist" after
   it found the chr): a chr in `ge_keep_bodies`' list takes the "doesn't exist" branch, as a faded body did.
+- **Gadget in hand** (0x82133224, jump 0x821321D4, the script command 0x59 "if Bond has this item equipped", which
+  reads the current player's hands): Frigate's bombs (scripts 0x1002/0x1003) check for the bomb defuser right after
+  a player's gun tick marked the bomb as used on (`openstate` 0x40), and in co-op another player was often current,
+  so the bomb blew up. For the items that mark what they're used on (0x26 door decoder, 0x27 bomb defuser, 0x32
+  explosive floppy, 0x37 data thief, 0x49 DAT tape), co-op answers yes when any live player holds it.
 - **Frigate's sea** (`ge_remaster_water`; 0x8209ECFC, where the level render skips the classic sky 0x8214AFC8 unless
   0x82F0DF11, the classic-graphics flag, is set): with the remastered graphics on Frigate (stage 0x1A) whose
   environment (0x828587F0) has water (+0x34), the classic sky function runs with its cloud layers skipped

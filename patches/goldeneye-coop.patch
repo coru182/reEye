@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,540 @@
+@@ -310,3 +310,551 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -553,10 +553,21 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +name = "ge_body_gone"
 +registers = ["r3"]
 +jump_address_on_true = 0x821321D4
++# remastered graphics: draw the classic water plane on water stages (ge_remaster_water)...
++[[midasm_hook]]
++address = 0x8209ECFC
++name = "ge_remaster_water"
++registers = ["r11"]
++# ...and skip the classic clouds while doing it
++[[midasm_hook]]
++address = 0x8214B094
++name = "ge_water_only"
++registers = []
++jump_address_on_true = 0x8214B13C
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,1696 @@
+@@ -0,0 +1,1729 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -610,6 +621,8 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +                    "In co-op, Cross next to a hat shot off a guard puts it on (your partner sees it)");
 +REXCVAR_DEFINE_BOOL(ge_melee, true, "Gameplay",
 +                    "Clicking the right stick (R3) hits whoever is in front of you with the gun in your hand, solo and co-op");
++REXCVAR_DEFINE_BOOL(ge_remaster_water, true, "Gameplay",
++                    "With the remastered graphics, draw the classic water plane on water stages (Frigate's sea)");
 +REXCVAR_DEFINE_BOOL(ge_coop_vertical, false, "Co-op",
 +                    "Two-player co-op splits the screen side by side (true) or top and bottom (false)");
 +REXCVAR_DEFINE_INT32(ge_coop_revive_frames, 150, "Co-op",
@@ -2010,6 +2023,37 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +void ge_coop_fog(PPCRegister& r3) {
 +  if (g_players >= 2) r3.u64 = 0;
 +}
++
++// Frigate's sea. The level render draws the classic sky (0x8214AFC8: the water plane when the environment has water,
++// then the cloud layers) only in classic graphics (0x82F0DF11 != 0, checked at 0x8209ECF4); the remastered graphics
++// have their own sky and nothing for the water, so the sea was the flat colour behind it. With the remastered graphics
++// on Frigate, the classic function now runs for its water plane only (its clouds skipped at 0x8214B094).
++namespace {
++constexpr uint32_t kStageFrigate = 0x1Au;
++constexpr uint32_t kEnv = 0x828587F0u;  // the current environment (fogGetCurrentEnvironmentp): iswater byte +0x34
++bool g_water_only = false;
++}  // namespace
++
++void ge_remaster_water(PPCRegister& r11) {
++  if (r11.u32 != 0 || !REXCVAR_GET(ge_remaster_water)) return;  // classic graphics draw it themselves
++  uint8_t* b = membase();
++  // only Frigate for now: the other stages' remastered scenery may have water of its own
++  if (LD32(b, kStageNum) != kStageFrigate || b[kEnv + 0x34] == 0) return;
++  PPCContext* ctx = rex::runtime::ThreadState::Get()->context();
++  if (!ctx) return;
++  static bool told = false;
++  if (!told) {
++    told = true;
++    REXKRNL_INFO("reEye: remastered graphics on a water stage: drawing the classic water plane");
++  }
++  const PPCContext saved = *ctx;
++  g_water_only = true;
++  sub_8214AFC8(*ctx, b);
++  g_water_only = false;
++  *ctx = saved;
++}
++
++bool ge_water_only() { return g_water_only; }
 +
 +void ge_coop_player_tick() {
 +  Melee();

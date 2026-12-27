@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,409 @@
+@@ -310,3 +310,434 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -415,6 +415,31 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +address = 0x820CC53C
 +name = "ge_coop_objective_text"
 +registers = ["r3"]
++# a revived co-op player keeps their inventory and ammo
++[[midasm_hook]]
++address = 0x820BF7D8
++name = "ge_coop_keep_inventory"
++registers = []
++jump_address_on_true = 0x820BF8E0
++# friendly fire (ge_friendly_fire, Square on the menus) off: a partner's shots don't hurt
++[[midasm_hook]]
++address = 0x820BED38
++name = "ge_coop_friendly_fire"
++registers = ["r6"]
++return_on_true = true
++# no RETURN TO ARCADE on the main menu (it crashes)
++[[midasm_hook]]
++address = 0x820F7A24
++name = "ge_menu_hide_arcade_r26"
++registers = ["r3", "r26"]
++[[midasm_hook]]
++address = 0x820F76BC
++name = "ge_menu_hide_arcade_r30"
++registers = ["r3", "r30"]
++[[midasm_hook]]
++address = 0x820F7734
++name = "ge_menu_hide_arcade_r30"
++registers = ["r3", "r30"]
 +# players pass through each other (replaces ge_ce_mp_collision, which did this only online)
 +[[midasm_hook]]
 +address = 0x820CDFA4
@@ -425,7 +450,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,983 @@
+@@ -0,0 +1,1025 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -447,6 +472,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +
 +#include <cstdint>
 +#include <cstdio>
++#include <array>
 +#include <cstring>
 +#include <deque>
 +#include <map>
@@ -463,13 +489,15 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +#include <rex/system/xmemory.h>
 +#include <rex/system/xthread.h>
 +
-+REXCVAR_DEFINE_BOOL(ge_coop, true, "Co-op",
++REXCVAR_DEFINE_BOOL(ge_coop, false, "Co-op",
 +                    "Solo missions in split screen, one player per controller that is on when the mission starts");
 +REXCVAR_DECLARE(bool, ge_look_upright);  // ge_hooks.cpp: Look Up/Down starts on Upright
 +REXCVAR_DEFINE_BOOL(ge_keep_bodies, true, "Gameplay",
 +                    "Dead guards stay on the floor until the mission ends (solo and co-op), instead of fading out");
 +REXCVAR_DEFINE_INT32(ge_coop_players, 4, "Co-op", "The most players in a co-op mission (2 to 4)");
-+// ge_coop is the choice the difficulty menu starts with; Triangle on that menu changes it until the game closes.
++REXCVAR_DEFINE_BOOL(ge_friendly_fire, true, "Co-op", "Co-op players' shots and explosions hurt each other");
++// ge_coop and ge_friendly_fire are the choices the menus start with; Triangle and Square there change them until the
++// game closes.
 +
 +namespace {
 +using rex::X_RESULT;
@@ -509,6 +537,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +bool g_in_guard = false;     // inside a guard's tick
 +int g_guard_saved = -1;      // the current player before it
 +int g_menu_coop = -1;        // the difficulty menu's choice: 1 co-op, 0 one player, -1 not changed (ge_coop)
++int g_menu_ff = -1;          // the menus' friendly fire choice: 1 on, 0 off, -1 not changed (ge_friendly_fire)
 +uint32_t g_tick_frame = ~0u;  // the g_GlobalTimer of the frame whose first view ticks the guards
 +int g_tick_player = -1;       // the player of that view
 +bool g_tick_held = false;     // g_ClockTimer is zeroed for this guard tick
@@ -565,6 +594,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +}
 +
 +bool CoopChosen() { return g_menu_coop >= 0 ? g_menu_coop != 0 : REXCVAR_GET(ge_coop); }
++bool FriendlyFire() { return g_menu_ff >= 0 ? g_menu_ff != 0 : REXCVAR_GET(ge_friendly_fire); }
 +
 +// Controllers that are on, the most a co-op mission takes.
 +int PortsOn() {
@@ -575,18 +605,19 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  return n < most ? n : most;
 +}
 +
-+// Any controller's Triangle (Y), pressed since the last call.
-+bool TrianglePressed() {
-+  static uint16_t was[4] = {};
++// Any controller's button (Triangle: Y, Square: X), pressed since the last call for that button.
++bool ButtonPressed(uint16_t mask) {
++  static std::map<uint16_t, std::array<uint16_t, 4>> was;
 +  auto* ks = rex::system::kernel_state();
 +  auto* is = ks && ks->emulator() ? static_cast<rex::input::InputSystem*>(ks->emulator()->input_system()) : nullptr;
 +  if (!is) return false;
++  auto& before = was[mask];
 +  bool pressed = false;
 +  for (uint32_t port = 0; port < 4; ++port) {
 +    rex::input::X_INPUT_STATE st{};
 +    const uint16_t now = is->GetState(port, &st) == X_ERROR_SUCCESS ? uint16_t(st.gamepad.buttons) : 0;
-+    if ((now & rex::input::X_INPUT_GAMEPAD_Y) && !(was[port] & rex::input::X_INPUT_GAMEPAD_Y)) pressed = true;
-+    was[port] = now;
++    if ((now & mask) && !(before[port] & mask)) pressed = true;
++    before[port] = now;
 +  }
 +  return pressed;
 +}
@@ -871,22 +902,29 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  return buffer;
 +}
 +
-+// Triangle (any controller) on a menu that shows the choice switches co-op and one player.
++// On a menu that shows the choices, Triangle (any controller) switches co-op and one player, and in co-op Square
++// turns friendly fire on or off.
 +void MenuToggle() {
-+  if (!TrianglePressed()) return;
-+  g_menu_coop = CoopChosen() ? 0 : 1;
-+  REXKRNL_INFO("reEye co-op: menu choice {}", g_menu_coop ? "co-op" : "one player");
++  if (ButtonPressed(rex::input::X_INPUT_GAMEPAD_Y)) {
++    g_menu_coop = CoopChosen() ? 0 : 1;
++    REXKRNL_INFO("reEye co-op: menu choice {}", g_menu_coop ? "co-op" : "one player");
++  }
++  if (ButtonPressed(rex::input::X_INPUT_GAMEPAD_X) && CoopChosen()) {
++    g_menu_ff = FriendlyFire() ? 0 : 1;
++    REXKRNL_INFO("reEye co-op: friendly fire {}", g_menu_ff ? "on" : "off");
++  }
 +}
 +
-+// The choice in words, for the menus.
++// The choices in words, for the menus.
 +void ChoiceLine(char* line, size_t size) {
 +  const int n = PortsOn();
++  const char* ff = FriendlyFire() ? "\nFriendly fire on. Square: off." : "\nFriendly fire off. Square: on.";
 +  if (!CoopChosen()) {
 +    std::snprintf(line, size, "One player. Triangle: split screen.");
 +  } else if (n >= 2) {
-+    std::snprintf(line, size, "Split screen for %d players. Triangle: one player.", n);
++    std::snprintf(line, size, "Split screen for %d players. Triangle: one player.%s", n, ff);
 +  } else {
-+    std::snprintf(line, size, "Split screen: turn on a 2nd controller. Triangle: one player.");
++    std::snprintf(line, size, "Split screen: turn on a 2nd controller. Triangle: one player.%s", ff);
 +  }
 +}
 +
@@ -895,7 +933,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  static uint32_t buffer = 0;
 +  if (!r3.u32) return;
 +  MenuToggle();
-+  char line[96];
++  char line[160];
 +  ChoiceLine(line, sizeof line - 1);
 +  std::strcat(line, "\n");
 +  r3.u64 = MenuText(buffer, line, r3.u32);
@@ -916,7 +954,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +void ge_coop_main_hint(PPCRegister& r3, PPCRegister& r26) {
 +  static uint32_t buffer = 0;
 +  if (r26.u32 != 0 || !r3.u32) return;
-+  char line[96];
++  char line[160];
 +  ChoiceLine(line, sizeof line);
 +  r3.u64 = MenuText(buffer, line, 0);
 +}
@@ -1389,6 +1427,35 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  }
 +  SetCurPlayer(b, cur);
 +  *ctx = saved;
++}
++
++// 0x820BF7D8 in mp_respawn_handler, a revived player: multiplayer empties the inventory (bondinvReinitInv), the
++// ammo (player + 0x11E4, 30 types) and gives the mission's starting items again, so a revived co-op player lost
++// what they had picked up or been given: keys, gadgets and mission items (Nico lost Facility's after the
++// rendezvous with 006 and couldn't open the door). In co-op they keep everything; this jumps to 0x820BF8E0.
++bool ge_coop_keep_inventory() {
++  if (g_players < 2) return false;
++  REXKRNL_INFO("reEye co-op: player {} keeps their inventory", LD32(membase(), kCurPlayerNum) + 1);
++  return true;
++}
++
++// 0x820BED38, record_damage_kills(damage f1, x f2, z f3, shooter r6, armour r7) for the current player: with
++// friendly fire off, a co-op partner's shot or explosion (shooter = their player number; guards are -1) doesn't
++// hurt. A player's own explosions still do.
++bool ge_coop_friendly_fire(PPCRegister& r6) {
++  if (g_players < 2 || FriendlyFire()) return false;
++  const int me = int(LD32(membase(), kCurPlayerNum));
++  return r6.s32 >= 0 && r6.s32 < g_players && r6.s32 != me;
++}
++
++// The main menu's entry 7, RETURN TO ARCADE (XLaunchNewImage("XLNI_DASH_ARCADE"), 0x820F780C), crashes reEye: it
++// is hidden, at the entry's "shown" checks in the constructor (0x820F7A24, entry r26) and in the highlight's moves
++// (0x820F76BC, 0x820F7734, entry r30).
++void ge_menu_hide_arcade_r26(PPCRegister& r3, PPCRegister& r26) {
++  if (r26.u32 == 7) r3.u64 = 0;
++}
++void ge_menu_hide_arcade_r30(PPCRegister& r3, PPCRegister& r30) {
++  if (r30.u32 == 7) r3.u64 = 0;
 +}
 +
 +// 0x820CDFA4 in the prop collision-size dispatcher, a player's prop (it replaces GoldenEye-Recomp's hook there,

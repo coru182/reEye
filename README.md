@@ -103,14 +103,14 @@ fine): press the PS button on the controller and pick a user. The app gives cont
 turn, within a second of their controller turning on.
 
 **Co-op missions (experimental):** with two or more controllers on (signed in as above) when a solo mission starts,
-the mission is played in split screen, one player per controller. On the main menu, SELECT MISSION says whether the
-missions start in co-op (it reads "CO-OP MISSION"); press Triangle there, or on the difficulty menu, to switch between
-co-op and one player. It's new and still being tested:
+the mission can be played in split screen, one player per controller. The menus start on one player: press Triangle
+on the main menu or the difficulty menu to switch to co-op (SELECT MISSION then reads "CO-OP MISSION"), and again to go
+back. In co-op, Square there turns friendly fire on or off. It's new and still being tested:
 
 - Guards go after whichever player is nearest.
 - A player who goes down stays down, their body on the floor and on the radar, until a partner next to them holds
   Cross for 2.5 seconds. The mission fails only when everyone is down at the same time (on the Dam, also when you
-  jump without a downed partner).
+  jump without a downed partner). A revived player keeps everything they had: weapons, ammo, keys and mission items.
 - Players pass through each other, and there is no intro flyby.
 - Start opens the watch (objectives, options) for the player who presses it, full screen, and pauses everyone. That
   player uses it with their own controller (their own control style and options, too), and only they can close it.
@@ -124,7 +124,8 @@ Settings go in `/data/reeye/ge.toml` (create it over FTP), one `name = value` pe
 | `resolution_scale` | `3` | The game draws at 1280x720 times this: 3 is 3840x2160 (4K), 2 is 2560x1440, 1 is the 360's own 720p. |
 | `ps5_output_height` | `2160` | The picture sent to the TV: `2160`, `1440` or `1080` (16:9; the PS5 scales it to your TV). |
 | `ge_look_upright` | `true` | Sets the game's Look Up/Down option to Upright (push up to look up). `false` leaves the game's own setting. |
-| `ge_coop` | `true` | What the menus start with: co-op (`true`, a split screen when more than one controller is on) or one player (`false`). Triangle on the main or difficulty menu changes it. |
+| `ge_coop` | `false` | What the menus start with: one player (`false`) or co-op (`true`, a split screen when more than one controller is on). Triangle on the main or difficulty menu changes it. |
+| `ge_friendly_fire` | `true` | Co-op players' shots and explosions hurt each other. Square on the main or difficulty menu (in co-op) changes it. |
 | `ge_coop_players` | `4` | The most players in a co-op mission (2 to 4). |
 | `ge_keep_bodies` | `true` | Dead guards stay on the floor until the mission ends (solo and co-op). `false`: they fade out as in the original. |
 | `async_shader_compilation` | `false` | `true` compiles shaders in the background: no pauses, but frames that need a shader still compiling are skipped. |

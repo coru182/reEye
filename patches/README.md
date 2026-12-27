@@ -80,7 +80,11 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
 - **Co-op or one player**: the main menu (`sub_820F7968`, entry 0) reads CO-OP MISSION in place of SELECT MISSION
   (0x820F7B0C) and a hint saying the choice (0x820F7C84); the difficulty menu gets a line before "DIFFICULTY:"
   (0x820F8098). The menus' text is UTF-16BE; the new text goes in system-heap buffers. Triangle on any controller
-  changes the choice; `ge_coop` is the one it starts with.
+  changes the choice; `ge_coop` (off) is the one it starts with. In co-op, Square there turns friendly fire on or
+  off (`ge_friendly_fire`, on): off, `record_damage_kills` (0x820BED38) ignores a partner's hits (shooter r6 is
+  their player number, -1 for guards).
+- **No RETURN TO ARCADE** (the main menu's entry 7, `XLaunchNewImage("XLNI_DASH_ARCADE")`, crashed): hidden at its
+  "shown" checks, 0x820F7A24 in the constructor and 0x820F76BC / 0x820F7734 in the highlight's moves.
 - **The watch full screen**: while a player's `watch_animation_state` (+0x2E8) is set, the screen layout is the solo
   one and the frame's three player loops draw that player only: `lvlRender`'s two (count 0x8209EC58, players
   0x8209EC90 and 0x8209EE78) and the HUD and watch overlay's (0x8218930C, 0x82189324). Each takes the players in a
@@ -143,7 +147,8 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
   multiplayer, but comes back only when a live partner within 200 units of the body has held Cross (A) for 150
   frames (in place of multiplayer's button press; letting go starts over), next to a partner. Multiplayer's "press
   start" under the dead player's view (0x8213D614, text 0xA022) says to wait for a partner, then the revive's
-  progress. `g_isBondKIA` is cleared while a partner stands; the
+  progress. The revive keeps the inventory: `mp_respawn_handler` jumps from its `bondinvReinitInv` (0x820BF7D8) past
+  the ammo reset and the starting items (0x820BF8E0). `g_isBondKIA` is cleared while a partner stands; the
   solo death camera (then "mission failed") once nobody is. Messages go through `hudmsgBottomShow` (0x820B4260). The body doesn't fade out
   (0x820BFC24, `currentPlayerStartChrFade` to 1 in place of 0) and stays on the radar (0x820CBBE4).
 - **Players pass through each other** (0x820CDFA4, which replaces GoldenEye-Recomp's online-only hook there); guards

@@ -42,6 +42,7 @@ Put them in /data/reeye/ge.toml (create it over FTP), one "name = value" per lin
   ge_look_upright = true        Look Up/Down set to Upright (default); false keeps the game's own setting
   ge_coop = false               the menus start on one player (default); true = on co-op
   ge_friendly_fire = true       co-op players' shots hurt each other (default); false = they don't
+  ge_hat_pickup = true          in co-op, Cross next to a hat shot off a guard puts it on (default); false = off
   ge_coop_players = 4           the most players in a co-op mission (2 to 4)
   ge_keep_bodies = true         dead guards stay on the floor until the mission ends; false = they fade out
   async_shader_compilation = false

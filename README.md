@@ -119,6 +119,8 @@ feel no vibration at all, set it to Classic.
 - **Gyro aiming.** Off at first. *While aiming* turns the view as you turn the controller with L2 held; *always* does
   it all the time.
 
+A controller played by a test bot (`ge_bots`) gets no knocks and no trigger effects.
+
 **Split screen (up to 4 players):** each extra player needs a PS5 user signed in on their controller (a guest is
 fine): press the PS button on the controller and pick a user. The app gives controllers 2 to 4 to those users in
 turn, within a second of their controller turning on.
@@ -206,7 +208,7 @@ The app's `README.txt` has the same list.
 | `/data/homebrew/PPSA99070/` | The app |
 | `/data/reeye/game/` | The game's files (yours) |
 | `/data/reeye/ge.toml` | Settings |
-| `/data/reeye/user/` | Saves, and compiled shaders in `cache/` (safe to delete) |
+| `/data/reeye/user/` | Saves, their copies in `save-backups/`, and compiled shaders in `cache/` (safe to delete: `cache/` only) |
 | `/data/reeye/log.txt` | The log. It grows with every start: delete it now and then |
 | `/data/reeye/crash.txt` | Written if the app aborts |
 

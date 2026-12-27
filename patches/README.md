@@ -71,7 +71,26 @@ took 7 to 8 ms a frame at 4K):
   thread, the game ran until something played an XMA sound (the end of a mission): XACT's thread waited for the decoder
   holding XACT's lock (0x82365690) and the main thread spun on it, a frozen game. Both now happen in one lock.
 
+## rexglue-saves.patch
+
+- `ContentManager::ListContent` listed a save whose header file (`Headers/00000001/<name>.header`) was missing or broken
+  as uninitialized memory: `XSUCCEEDED` is true for `X_ERROR_FILE_NOT_FOUND`. GoldenEye looks for its save by name,
+  didn't find it, and wrote a blank one over it at once. A header now counts only if it matches the folder it is for;
+  without one, the save is listed by the folder's name.
+- `XamContentCreate` with "create always" deletes the save before the game writes the new one. The old one is first
+  copied to `/data/reeye/user/save-backups/584108A9/`: `beansave.dat.last` (put back at the next start if the save is
+  missing or empty) and, once per session, `beansave.dat.<date and time>` (the newest 20, to put back by hand: copy the
+  folder's files into `B13EBABEBABEBABE/584108A9/00000001/beansave.dat/`).
+
+## rexglue-unhandled-fault.patch
+
+- `system/mmio_handler.cpp`: a memory fault that is neither MMIO nor a watched page is a crash. The signal handler
+  used to return, and the instruction faulted again for ever: a frozen game, about 200,000 faults a second and nothing
+  in the log. Now `crash:` lines give the address, the host code's address (as a distance from a known function), the
+  guest's registers and its callers (look those up in `work/game/generated`), and the program aborts (`crash.txt`).
+
 ## ffmpeg-ps5.patch
+
 
 - `config_ps5_x86_64.h`: FFmpeg's Linux x86-64 configuration without what FreeBSD lacks (`malloc.h`, `memalign`,
   Linux headers).
@@ -293,7 +312,9 @@ mission). It applies after `goldeneye-coop.patch` and touches it in one place: a
   objective bit its script sets when the step worked). Both bots take steps of the first unfinished group.
 - **By force**: a bot stuck for 4 to 7 seconds is moved to the next point of its way, a door that doesn't open in 5
   seconds is opened, a thing that takes no damage is destroyed. Each is a `reEye bots: FORCED` line in the log.
-- `ge_bots_stage` and the campaign start missions through the main loop's next stage (0x82423DFC).
+- `ge_bots_stage` and the campaign start missions through the main loop's next stage (0x82423DFC). They also
+  set what the menus have selected (stage 0x8272B370, entry 0x8272B374, difficulty 0x8272B378): the end of a mission
+  reads that again to save its time and to fill the report page.
 
 ## goldeneye-z-dualsense.patch
 
@@ -316,6 +337,8 @@ feel, show and play; `ps5/dualsense_ps5.cpp` does it (elsewhere a stand-in, whic
   number into a cue, `sfx.xsb` the cue into a wave, and `sfx.xwb` has it as 16-bit PCM.
 - **Gyro aiming** adds the controller's turn to the view angles (player + 0x254 / 0x264, degrees); `ge_gyro` 1 only
   while the player aims (+0x22C).
+- **A test bot's controller** (`ge_bots_drives`) gets no knocks and no trigger effects: nobody holds it. The game's own
+  rumble isn't touched here.
 - **The settings page**: Help & Options has 7 entries now, DUALSENSE after CO-OP SETTINGS. Its list starts one row
   higher (0x8272C35C, 122 instead of 150), or the last one would sit on the bottom edge of the screen (330 high).
 

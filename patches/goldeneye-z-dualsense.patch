@@ -236,7 +236,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 diff -ruN a/src/ge_dualsense.cpp b/src/ge_dualsense.cpp
 --- a/src/ge_dualsense.cpp
 +++ b/src/ge_dualsense.cpp
-@@ -0,0 +1,484 @@
+@@ -0,0 +1,488 @@
 +// reEye: the DualSense in the missions. Once a tick for each player: their gun's trigger, their health on the light
 +// bar, a knock in the grips for each shot, hit and reload, the gun's small sounds on the controller's speaker, and
 +// aiming by turning the controller. ge_dualsense.h is what the controller side (ps5/dualsense_ps5.cpp) does with it.
@@ -277,6 +277,7 @@ diff -ruN a/src/ge_dualsense.cpp b/src/ge_dualsense.cpp
 +
 +// ge_coop.cpp: the controller of player i, 4 when they have none
 +uint32_t ge_player_port(int i);
++bool ge_bots_drives(uint32_t player);  // ge_bots.cpp
 +
 +namespace {
 +using reeye::ds::Kick;
@@ -584,6 +585,9 @@ diff -ruN a/src/ge_dualsense.cpp b/src/ge_dualsense.cpp
 +  const bool playing = !down && LD32(b, p + kOffProp) != 0 && LD32(b, p + kOffWatch) == 0 &&
 +                       LD32(b, kControlsLocked) == 0 && LD32(b, p + kOffNoControl) == 0;
 +  const bool tank = playing && LD32(b, kInTank) == 1;
++  // nobody holds a bot's controller, and it may be on a table: it stays still
++  const bool held = !ge_bots_drives(uint32_t(me));
++  auto knock = [&](const Kick& k) { if (held) reeye::ds::Knock(port, k); };
 +  Look look;
 +
 +  // the hands: shots, reloads
@@ -605,12 +609,12 @@ diff -ruN a/src/ge_dualsense.cpp b/src/ge_dualsense.cpp
 +        was.fired = true;
 +        Kick k = g->kick;
 +        k.pan = pan;
-+        reeye::ds::Knock(port, k);
++        knock(k);
 +      }
 +      if (state != was.state) {
-+        if (state == kReloadSwap) reeye::ds::Knock(port, {140, 90, 30, 0.3f, 0.5f, 0.2f});        // the magazine
-+        else if (state == kReloadRaise) reeye::ds::Knock(port, {170, 80, 40, 0.4f, 0.6f, 0.4f});  // and in
-+        else if (state == kDryFire) reeye::ds::Knock(port, {240, 200, 14, 0.25f, 0.3f, pan});
++        if (state == kReloadSwap) knock({140, 90, 30, 0.3f, 0.5f, 0.2f});        // the magazine
++        else if (state == kReloadRaise) knock({170, 80, 40, 0.4f, 0.6f, 0.4f});  // and in
++        else if (state == kDryFire) knock({240, 200, 14, 0.25f, 0.3f, pan});
 +      }
 +    }
 +    if (item != was.item) was.fired = false;
@@ -630,11 +634,11 @@ diff -ruN a/src/ge_dualsense.cpp b/src/ge_dualsense.cpp
 +  if (lost > 0.001f && health <= f.health + 0.001f) {
 +    f.hurt = timer;
 +    f.was_hurt = true;
-+    reeye::ds::Knock(port, {60, 32, 160.f + 240.f * std::min(1.f, lost * 3.f), std::min(1.f, 0.6f + lost * 2.f), 0.3f, 0.5f});
++    knock({60, 32, 160.f + 240.f * std::min(1.f, lost * 3.f), std::min(1.f, 0.6f + lost * 2.f), 0.3f, 0.5f});
 +  }
 +  f.health = health, f.armor = armor;
 +
-+  if (REXCVAR_GET(ge_triggers) && playing) {
++  if (REXCVAR_GET(ge_triggers) && playing && held) {
 +    if (tank) {
 +      look.r2 = FindGun(kTankShells)->pull;
 +    } else if (gun) {
@@ -652,7 +656,7 @@ diff -ruN a/src/ge_dualsense.cpp b/src/ge_dualsense.cpp
 +  if (REXCVAR_GET(ge_light_bar) && LD32(b, p + kOffNoControl) == 0)
 +    HealthLight(look, health, armor, down, f.was_hurt && timer - f.hurt < 6, timer);
 +  reeye::ds::Set(port, look);
-+  Gyro(b, p, port, playing);
++  Gyro(b, p, port, playing && held);
 +}
 +
 +// 0x82144920, the game plays a sound (number r4, sound manager r6): the ones the current player's hands and watch make

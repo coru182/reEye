@@ -786,7 +786,7 @@ diff -ruN a/src/ge_botplans.h b/src/ge_botplans.h
 diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 --- a/src/ge_bots.cpp
 +++ b/src/ge_bots.cpp
-@@ -0,0 +1,1610 @@
+@@ -0,0 +1,1624 @@
 +// reEye: test bots. Two bots play the campaign on their own, as players 1 and 2, so bugs can be watched for instead of
 +// played for. They walk (ge_botnav.h), open doors, shoot, pick up and use what each mission needs (ge_botplans.h) and
 +// go on with the next mission. Off until ge_bots says so, or both sticks are clicked for a second.
@@ -847,6 +847,13 @@ diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 +constexpr uint32_t kNextStage = 0x82423DFCu;     // the stage to load at the next frame (bossSetLoadedStage)
 +constexpr uint32_t kStageTitle = 0x5A;
 +constexpr uint32_t kDifficulty = 0x82F1E724u;
++// what the menus have selected: the stage, its entry in their table of missions, the difficulty. The end of a mission
++// reads these again (the time it saves, the report page), so they must name the mission that was played.
++constexpr uint32_t kMenuStage = 0x8272B370u;
++constexpr uint32_t kMenuEntry = 0x8272B374u;
++constexpr uint32_t kMenuDifficulty = 0x8272B378u;
++constexpr uint32_t kMenuTable = 0x8272B570u;  // 0x1C bytes each: +8 stage (-1 for a heading), +0x14 mission 0 to 19
++constexpr uint32_t kMenuTableEntries = 29u;
 +constexpr uint32_t kWatchLaser = 0x17;           // the item
 +constexpr uint32_t kGlobalTimer = 0x82F1E718u;    // frames since the stage started
 +constexpr uint32_t kControlsLocked = 0x82F1E70Cu;
@@ -2370,6 +2377,13 @@ diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 +            ST32(b, kMainPad, port);
 +            break;
 +          }
++      for (uint32_t entry = 0; entry < kMenuTableEntries; ++entry)
++        if (LD32(b, kMenuTable + entry * 0x1Cu + 0x14u) == uint32_t(g_next)) {
++          ST32(b, kMenuEntry, entry);
++          ST32(b, kMenuStage, gebots::MissionStage(g_next));
++          ST32(b, kMenuDifficulty, LD32(b, kDifficulty));
++          break;
++        }
 +      ST32(b, kNextStage, gebots::MissionStage(g_next));
 +    }
 +    return;

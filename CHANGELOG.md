@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.28
+## 0.2.29
 
 - **DualSense features** (new, and only tried with a pretend controller so far). Help & Options > DualSense turns each
   on and off.
@@ -12,6 +12,20 @@
   - Light bar: the player's health, green to red.
   - Controller speaker: your reloads, empty clicks, pickups and watch, from the game's own sounds.
   - Gyro aiming: off at first; while aiming, or always.
+  - A controller whose player is a test bot stays still: no knocks and no trigger effects.
+
+## 0.2.28
+
+- **Lost progress.** If a small file that goes with the save (`Headers/00000001/beansave.dat.header`) was missing or
+  broken, the game didn't see the save, showed only Dam and wrote an empty save over it. Now the save is read without it.
+- **Save copies.** Before the game replaces the save, it is copied to `/data/reeye/user/save-backups/`. If a crash
+  interrupts the write, the copy is put back at the next start. The save each session started from is kept too (the
+  newest 20).
+- **Crashes are reported.** Some crashes looked like a freeze and left nothing in `log.txt`. Now the game closes, and
+  the log's `crash:` lines say where it happened.
+- **Test bots and the campaign.** Going from one mission to the next, the bots didn't tell the menus which mission they
+  were on, so the end of Bunker 2 was saved as Surface 2's. This may be what crashed the game after Bunker 2; that
+  crash wasn't reproduced, so the next log should tell.
 
 ## 0.2.27
 

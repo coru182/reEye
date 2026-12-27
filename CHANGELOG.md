@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.12
+
+- **Facility in co-op: keys open doors for both players.** A door asked only the player at it whether they carried
+  its key, and the mission gives a key to one player (the one the script was following), so the other one could
+  stand at the door forever. A key any player carries now opens its doors for everyone. The log says which keys a
+  door wants and which ones the players carry, and each player's inventory when it changes.
+- **No more "-" in player 2's watch.** The names of a mission's keys and gadgets were set up for player 1 only, so
+  player 2's showed as "-". Every player now sees the real names.
+
 ## 0.2.11
 
 - **Wear a guard's hat.** In co-op, shoot a guard's hat off and press Cross next to it: it goes on your head, the

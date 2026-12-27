@@ -112,6 +112,7 @@ back. In co-op, Square there turns friendly fire on or off. It's new and still b
   Cross for 2.5 seconds. The mission fails only when everyone is down at the same time (on the Dam, also when you
   jump without a downed partner). A revived player keeps everything they had: weapons, ammo, keys and mission items.
 - Shoot a guard's hat off and press Cross next to it to put it on (your partner sees it on you).
+- Keys are shared: a key either player carries opens its doors for both.
 - Players pass through each other, and there is no intro flyby.
 - Start opens the watch (objectives, options) for the player who presses it, full screen, and pauses everyone. That
   player uses it with their own controller (their own control style and options, too), and only they can close it.

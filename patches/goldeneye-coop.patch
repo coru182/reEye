@@ -12,7 +12,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -310,3 +310,439 @@
+@@ -310,3 +310,446 @@
  registers = []
  after_instruction = false
  jump_address = 0x820C81B0
@@ -427,11 +427,18 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 +name = "ge_coop_friendly_fire"
 +registers = ["r6"]
 +return_on_true = true
-+# in co-op, Cross next to a hat shot off a guard puts it on (ge_hat_pickup)
++# co-op players share the item names (no "-" in the watch), and Cross next to a hat shot off a guard puts it on
++# (ge_hat_pickup)
 +[[midasm_hook]]
 +address = 0x820BDDD8
-+name = "ge_coop_hat_pickup"
++name = "ge_coop_player_tick"
 +registers = []
++# a key any co-op player carries opens its doors for everyone
++[[midasm_hook]]
++address = 0x820C14C0
++name = "ge_coop_keys"
++registers = ["r3"]
++return_on_true = true
 +# no RETURN TO ARCADE on the main menu (it crashes)
 +[[midasm_hook]]
 +address = 0x820F7A24
@@ -455,7 +462,7 @@ diff -ruN a/ge_config.toml b/ge_config.toml
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -0,0 +1,1108 @@
+@@ -0,0 +1,1191 @@
 +// reEye: split-screen co-op in the solo missions.
 +//
 +// The XBLA game logic is the N64 code converted to C++ ("changing as little as possible"), and its engine already
@@ -1483,13 +1490,12 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  return now && !was;
 +}
 +
-+// 0x820BDDD8 in the player's tick (before the bottom message's tick, a call with no arguments, so nothing lives in
-+// the volatile registers): in co-op, Cross next to a hat on the floor puts it on the player's chr, the way the
++// Cross next to a hat on the floor puts it on the player's chr, the way the
 +// game gives a guard a hat (hatCreateForChr), and frees the one on the floor (objFreePermanently). Their partners
 +// see it; their own first-person view doesn't show their head. A downed partner in reach comes first: Cross
 +// revives them.
-+void ge_coop_hat_pickup() {
-+  if (g_players < 2 || !REXCVAR_GET(ge_hat_pickup)) return;
++void HatPickup() {
++  if (!REXCVAR_GET(ge_hat_pickup)) return;
 +  uint8_t* b = membase();
 +  const int me = int(LD32(b, kCurPlayerNum));
 +  if (me < 0 || me >= g_players || WatchPlayer() >= 0) return;
@@ -1544,6 +1550,90 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 +  *ctx = saved;
 +  REXKRNL_INFO("reEye co-op: player {} {} a hat (model {:#x})", me + 1, worn ? "put on" : "could not put on", modelnum);
 +  if (worn) TellPlayer(me, "YOU PUT ON THE HAT");
++}
++
++// The names of a mission's keys and gadgets ("Key Card", "Door Decoder"...) are text overrides the level's setup
++// adds to the current player's list (player + 0x129C, bondinvAddTextOverride 0x820C1DE8): player 1's. The other
++// co-op players' lists were empty, so what they picked up or were given showed as "-" (item 0's name) in the
++// watch. They share player 1's list (only the setup adds to it, and only reads follow it).
++constexpr uint32_t kOffTextOverrides = 0x129Cu;
++void ShareItemNames() {
++  uint8_t* b = membase();
++  const uint32_t first = Player(b, 0);
++  if (!first) return;
++  const uint32_t list = LD32(b, first + kOffTextOverrides);
++  for (int i = 1; i < g_players; ++i) {
++    const uint32_t p = Player(b, i);
++    if (p && LD32(b, p + kOffTextOverrides) != list) {
++      ST32(b, p + kOffTextOverrides, list);
++      REXKRNL_INFO("reEye co-op: player {} shares player 1's item names", i + 1);
++    }
++  }
++}
++
++// Logs a player's inventory when it changes: how many items, and the key flags they carry.
++void LogInventory() {
++  static uint32_t was_count[4] = {}, was_keys[4] = {};
++  uint8_t* b = membase();
++  for (int i = 0; i < g_players; ++i) {
++    const uint32_t p = Player(b, i);
++    const uint32_t first = p ? LD32(b, p + 0x1288u) : 0;
++    uint32_t count = 0, keys = 0, item = first;
++    for (int n = 0; item && n < 200; ++n) {
++      ++count;
++      if (LD32(b, item) == 2) {
++        const uint32_t prop = LD32(b, item + 4);
++        const uint32_t obj = prop && b[prop] == 1 ? LD32(b, prop + 8) : 0;
++        if (obj && b[obj + 3] == 4) keys |= LD32(b, obj + 0x80);
++      }
++      item = LD32(b, item + 0xC);
++      if (item == first) break;
++    }
++    if (count == was_count[i] && keys == was_keys[i]) continue;
++    was_count[i] = count, was_keys[i] = keys;
++    REXKRNL_INFO("reEye co-op: player {} has {} items, keys {:#x}", i + 1, count, keys);
++  }
++}
++
++// 0x820BDDD8 in the player's tick (before the bottom message's tick, a call with no arguments, so nothing lives in
++// the volatile registers): the item names, and the hats.
++void ge_coop_player_tick() {
++  if (g_players < 2) return;
++  ShareItemNames();
++  LogInventory();
++  HatPickup();
++}
++
++// 0x820C14C0 bondinvCheckHasKeyFlags(wanted r3), when a player tries a locked door: it looks at the current
++// player's inventory (player + 0x1288, a ring of 0x14-byte items: type +0 (2 = prop), prop +4, next +0xC; a key is
++// an obj prop (type 1) whose obj type (+3) is 4, its flags at obj + 0x80). In co-op a key any player carries opens
++// the door for everyone, so a key given to one player (Facility's, from the scientist) doesn't strand the other.
++bool ge_coop_keys(PPCRegister& r3) {
++  if (g_players < 2) return false;
++  uint8_t* b = membase();
++  const uint32_t want = r3.u32;
++  uint32_t held = 0;
++  for (int i = 0; i < g_players; ++i) {
++    const uint32_t p = Player(b, i);
++    const uint32_t first = p ? LD32(b, p + 0x1288u) : 0;
++    uint32_t item = first;
++    for (int n = 0; item && n < 200; ++n) {
++      if (LD32(b, item) == 2) {
++        const uint32_t prop = LD32(b, item + 4);
++        const uint32_t obj = prop && b[prop] == 1 ? LD32(b, prop + 8) : 0;
++        if (obj && b[obj + 3] == 4) held |= LD32(b, obj + 0x80);
++      }
++      item = LD32(b, item + 0xC);
++      if (item == first) break;
++    }
++  }
++  r3.u64 = (want & held) == want ? 1 : 0;
++  static uint32_t told = ~0u;
++  if (want != told) {
++    told = want;
++    REXKRNL_INFO("reEye co-op: a door wants keys {:#x}; the players carry {:#x}", want, held);
++  }
++  return true;
 +}
 +
 +// 0x820CDFA4 in the prop collision-size dispatcher, a player's prop (it replaces GoldenEye-Recomp's hook there,

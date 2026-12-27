@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.7
+
+- **Dead guards stay on the floor** until the mission ends, in solo and co-op (`ge_keep_bodies`, on by default). The
+  game faded each body out 90 frames after its death animation and freed its chr slot; kept bodies skip that fade. A
+  script's own "fade this guard away" still fades, and when fewer than 4 chr slots are free (reinforcements spawn into
+  them) the oldest kept body fades as before.
+
 ## 0.2.6
 
 - **Dam's bungee jump in co-op.** The mission scripts' "is Bond in the room with this pad" asked about one player,

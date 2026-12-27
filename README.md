@@ -126,6 +126,7 @@ Settings go in `/data/reeye/ge.toml` (create it over FTP), one `name = value` pe
 | `ge_look_upright` | `true` | Sets the game's Look Up/Down option to Upright (push up to look up). `false` leaves the game's own setting. |
 | `ge_coop` | `true` | What the menus start with: co-op (`true`, a split screen when more than one controller is on) or one player (`false`). Triangle on the main or difficulty menu changes it. |
 | `ge_coop_players` | `4` | The most players in a co-op mission (2 to 4). |
+| `ge_keep_bodies` | `true` | Dead guards stay on the floor until the mission ends (solo and co-op). `false`: they fade out as in the original. |
 | `async_shader_compilation` | `false` | `true` compiles shaders in the background: no pauses, but frames that need a shader still compiling are skipped. |
 
 For example, for 1440p:

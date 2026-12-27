@@ -11,7 +11,7 @@ index f3e1774..16c0d69 100644
      src/ge_postfx.cpp
      src/ge_username.cpp
 diff --git a/ge_config.toml b/ge_config.toml
-index ff680d1..bd80a97 100644
+index a53fd0f..cc92813 100644
 --- a/ge_config.toml
 +++ b/ge_config.toml
 @@ -56,6 +56,32 @@ address = 0x82199944
@@ -49,10 +49,10 @@ index ff680d1..bd80a97 100644
  name = "ge_hook_830E0670"
 diff --git a/src/ge_perf.cpp b/src/ge_perf.cpp
 new file mode 100644
-index 0000000..2b7794b
+index 0000000..68e7012
 --- /dev/null
 +++ b/src/ge_perf.cpp
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,192 @@
 +// reEye: frame rate in busy scenes.
 +//
 +// 1. Late frames are shown at once (ge_late_flip). The game's Direct3D shows a frame at a vertical blank, 60 a
@@ -136,8 +136,8 @@ index 0000000..2b7794b
 +  for (uint32_t i = 0; i < 4; ++i) players += LD32(b, kPlayers + 4 * i) ? 1 : 0;
 +  int chrs = 0, dead = 0;
 +  const uint32_t slots = LD32(b, kChrSlots), count = LD32(b, kChrCount);
-+  // no level loaded, or one being loaded
-+  if (slots >= 0x82000000u && slots < 0x84000000u && count <= 256) {
++  // The slots are in the game's heap (0x44...), or there are none: no level loaded, or one being loaded.
++  if (slots >= 0x40000000u && slots < 0x7F000000u && count <= 256) {
 +    for (uint32_t i = 0; i < count; ++i) {
 +      const uint32_t chr = slots + 0x2A4u * i;
 +      if (!LD32(b, chr + 0x1C)) continue;
@@ -157,10 +157,12 @@ index 0000000..2b7794b
 +  const uint64_t wall = now - g_window.start;
 +  const uint64_t idle = take(c.idle_ns), throttle = take(c.throttle_ns), reg_wait = take(c.reg_wait_ns);
 +  const uint64_t fence = take(c.fence_ns), query = take(c.query_ns), pipeline = take(c.pipeline_ns);
-+  const uint64_t gpu = take(c.gpu_ns);
++  const uint64_t gpu = take(c.gpu_ns), draw = take(c.draw_ns), bind = take(c.bind_ns), copy = take(c.copy_ns);
++  const uint64_t record = take(c.record_ns), submit = take(c.submit_ns), swap = take(c.swap_ns);
 +  const uint32_t gpu_samples = take(c.gpu_samples), drains = take(c.drains), draws = take(c.draws);
 +  const uint32_t copies = take(c.copies), submissions = take(c.submissions), queries = take(c.queries);
-+  const uint32_t pipelines = take(c.pipelines), late = take(g_late_flips);
++  const uint32_t pipelines = take(c.pipelines), set_writes = take(c.set_writes), set_reuses = take(c.set_reuses);
++  const uint32_t late = take(g_late_flips);
 +
 +  const double fps = frames * 1e9 / double(wall);
 +  if (fps >= 57.0 && now - g_window.last_report < 10'000'000'000u) return;
@@ -179,6 +181,11 @@ index 0000000..2b7794b
 +      ms(rest(idle + throttle + reg_wait + fence)), gpu_text, ms(t_waits.gpu_ns), ms(t_waits.limiter_ns), ms(idle),
 +      ms(throttle), ms(reg_wait), ms(fence), draws / frames, copies / frames, submissions / frames, queries / frames,
 +      ms(query), drains / frames, pipelines, double(pipeline) / 1e6, Scene());
++  // The swap includes the record and submit of the submission it makes, so the parts can add up to a little more.
++  REXLOG_INFO(
++      "reEye perf: GPU thread, ms per frame: draws {:.1f} (bindings {:.1f}), copies {:.1f}, recording {:.1f}, submits "
++      "{:.1f}, swap {:.1f} | texture sets per frame: {:.0f} written, {:.0f} kept",
++      ms(draw), ms(bind), ms(copy), ms(record), ms(submit), ms(swap), set_writes / frames, set_reuses / frames);
 +}
 +
 +}  // namespace

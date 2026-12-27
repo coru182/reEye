@@ -53,6 +53,16 @@ The numbers behind the log's `reEye perf` line (`goldeneye-perf.patch`), counted
 - `graphics/vulkan/command_processor.cpp`: draws, copies, submissions, occlusion queries (each waits for the whole
   GPU), waits for fences, and the GPU's own time from two timestamps around each submission.
 - `graphics/vulkan/pipeline_cache.cpp`: pipelines built and the time they took.
+- The command thread's work, split: `IssueDraw` and in it `UpdateBindings` (one draw in 8 is timed and counted 8
+  times), `IssueCopy`, recording the driver's command buffer, `vkQueueSubmit` and `IssueSwap`.
+
+And two savings in that thread, the limit in busy scenes (about 3.6 us a draw in 0.2.20 on Frigate, while the GPU
+took 7 to 8 ms a frame at 4K):
+
+- `vulkan_reuse_texture_sets` (on for the PS5): `UpdateBindings` wrote new texture descriptor sets for every draw. A
+  set stays bound while the textures, samplers and set layout are the same, within one submission, so a destroyed
+  view's handle can't be taken for a new one. A pipeline layout change now drops the sets it isn't compatible with.
+- `CommandProcessor::WriteRegister` looked each register up only for a debug message.
 
 ## ffmpeg-ps5.patch
 

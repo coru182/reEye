@@ -53,6 +53,8 @@ Co-op settings (Help & Options) rewrites the file when you change something ther
   ge_keep_bodies = true         dead guards stay on the floor until the mission ends; false = they fade out
   ge_late_flip = true           a frame slower than 1/60 s shows as soon as it is ready; false = busy scenes
                                 drop from 60 to 30 fps
+  vulkan_reuse_texture_sets = true
+                                less work per draw; false if textures look wrong
   async_shader_compilation = false
                                 true compiles shaders in the background (no pauses, but frames that need one
                                 are skipped)

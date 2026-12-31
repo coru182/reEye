@@ -222,9 +222,6 @@ No need to report these, unless you know something new about them:
 - **Busy scenes** can drop below 60 fps, more so in split screen. A lower resolution doesn't help much: the
   processor is the limit there, not the graphics.
 - **Short pauses** the first time a scene or effect shows, while its shaders compile. They are kept for the next time.
-- **Frigate's bombs** blow up if you press the action button on them, as in the original: select the bomb defuser and
-  fire it at them.
-- **Frigate on 00 Agent** needs all five hostages alive. That is the original's rule too.
 - **Tanks in co-op** take one driver; the other players stay on foot.
 
 ## Reporting a problem

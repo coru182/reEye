@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0
+
+The first release for everyone.
+
+- **The version on the main menu**, under the highlighted entry, so a photo or a video says which build it is. It is in
+  `log.txt` and `crash.txt` too.
+- **Missing game files are named.** If `/data/reeye/game/` lacks something, or the files are one folder too deep, a
+  screen says what and where it goes instead of staying black.
+- `log.txt` says when `default.xex` isn't the one the app was made from.
+- **No test bots** in the releases: L3 + R3 does nothing special and the `ge_bots` settings are gone (`ge.toml` lines
+  with them are ignored). A build of your own can still have them: `BOTS=1 ./setup.sh`.
+- Forms for [reporting a problem](https://github.com/coru182/reEye/issues/new/choose), and a list of
+  [known problems](https://github.com/coru182/reEye#known-problems).
+
 ## 0.2.29
 
 - **DualSense features** (new, and only tried with a pretend controller so far). Help & Options > DualSense turns each

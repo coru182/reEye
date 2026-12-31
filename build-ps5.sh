@@ -10,7 +10,7 @@
 # HEAPCHECK=1 builds in ps5/heapcheck_ps5.c's heap checks, which find what damages the heap and write it to
 # /data/reeye/heapcheck.txt on the console (slower: a call stack per allocation); the default, 0, leaves them out.
 #
-# STATUS: work in progress. The compile stage builds ReXGlue and the game with the PS5 compiler and keeps going past
+# The compile stage builds ReXGlue and the game with the PS5 compiler and keeps going past
 # errors, so build-ps5/compile-errors.txt lists every source the port still has to change (docs/PORTING.md).
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -22,7 +22,7 @@ VK=$REUNDR/build/deps/PS5_Vulkan
 SDK=$VK/.deps/native/ps5-payload-sdk
 OUT=$ROOT/build-ps5
 TITLE=PPSA99070
-VERSION=0.2.29
+VERSION=0.3.0
 JOBS=${JOBS:-$(nproc)}
 HEAPCHECK=${HEAPCHECK:-0}
 export PATH=/usr/lib/llvm-18/bin:$PATH
@@ -31,6 +31,8 @@ export PATH=/usr/lib/llvm-18/bin:$PATH
 export LLVM_CONFIG=/usr/bin/llvm-config-18
 STAGES=("$@"); [ ${#STAGES[@]} -gt 0 ] || STAGES=(compile link package)
 has() { local s; for s in "${STAGES[@]}"; do [ "$s" = "$1" ] && return 0; done; return 1; }
+# a tree set up with BOTS=1 has the test bots: never to be taken for the release
+if [ -e "$GAME/.testbots" ]; then VERSION=$VERSION-testbots; fi
 [ -d "$GAME/generated" ] || { echo "build: run ./setup.sh /path/to/xbla-files first"; exit 1; }
 [ -d "$SDK/target/include" ] || { echo "build: the PS5 toolchain is missing; run ./setup.sh --toolchain"; exit 1; }
 mkdir -p "$OUT/host"
@@ -82,7 +84,11 @@ if has compile; then
     # this build's ID (commit, + when the tree has changes, and the time): in the log and crash.txt on the console and
     # beside the linked program, so a crash is never read against another build (tools/symbolize-crash.sh checks)
     build_id="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo nogit)$(git -C "$ROOT" diff --quiet HEAD 2>/dev/null || echo +)-$(date +%Y%m%d-%H%M%S)"
-    printf '/* written by build-ps5.sh */\nconst char reeye_build_id[] = "%s";\n' "$build_id" > "$OUT/host/build_id.c"
+    # with it, the version (main menu, log, crash.txt) and which default.xex this is (src/ge_release.cpp checks the player's)
+    read -r xex_size xex_crc < <(python3 -c 'import sys,zlib; d=open(sys.argv[1],"rb").read(); print(len(d), hex(zlib.crc32(d)))' \
+        "$GAME/assets/default.xex")
+    printf '/* written by build-ps5.sh */\n#include <stdint.h>\nconst char reeye_build_id[] = "%s";\nconst char reeye_version[] = "%s";\nconst uint32_t reeye_xex_size = %su;\nconst uint32_t reeye_xex_crc32 = %su;\n' \
+        "$build_id" "$VERSION" "$xex_size" "$xex_crc" > "$OUT/host/build_id.c"
     "$SDK/bin/prospero-clang" $host_flags -c "$OUT/host/build_id.c" -o "$OUT/host/build_id.o" || exit 1
     echo "$build_id" > "$OUT/host/build_id.txt"
     echo "compile: build $build_id"

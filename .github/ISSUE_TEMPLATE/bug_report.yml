@@ -1,0 +1,108 @@
+name: Bug report / Reportar un problema
+description: Something goes wrong in the game or it doesn't start / Algo anda mal en el juego o no arranca
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never attach or link game files.** Check the [known problems](https://github.com/coru182/reEye#known-problems) first, please. English or Spanish are both fine.
+        **Nunca adjuntes ni enlaces archivos del juego.** Antes mirá los [problemas conocidos](https://github.com/coru182/reEye#known-problems). Podés escribir en español o en inglés.
+  - type: input
+    id: version
+    attributes:
+      label: reEye version / Versión de reEye
+      description: On the main menu, under the highlighted entry / En el menú principal, debajo de la opción elegida
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: input
+    id: console
+    attributes:
+      label: Console and firmware / Consola y firmware
+      placeholder: PS5 Pro, 11.60
+    validations:
+      required: true
+  - type: dropdown
+    id: mission
+    attributes:
+      label: Where / Dónde
+      options:
+        - It doesn't start / No arranca
+        - Menus / Menús
+        - 1 Dam
+        - 2 Facility
+        - 3 Runway
+        - 4 Surface 1
+        - 5 Bunker 1
+        - 6 Silo
+        - 7 Frigate
+        - 8 Surface 2
+        - 9 Bunker 2
+        - 10 Statue
+        - 11 Archives
+        - 12 Streets
+        - 13 Depot
+        - 14 Train
+        - 15 Jungle
+        - 16 Control
+        - 17 Caverns
+        - 18 Cradle
+        - 19 Aztec
+        - 20 Egyptian
+        - Multiplayer / Multijugador
+        - Everywhere / En todos lados
+    validations:
+      required: true
+  - type: dropdown
+    id: players
+    attributes:
+      label: Players / Jugadores
+      options:
+        - 1 player / 1 jugador
+        - Co-op, 2 players / Co-op, 2 jugadores
+        - Co-op, 3 players / Co-op, 3 jugadores
+        - Co-op, 4 players / Co-op, 4 jugadores
+        - Multiplayer match / Partida multijugador
+    validations:
+      required: true
+  - type: dropdown
+    id: difficulty
+    attributes:
+      label: Difficulty / Dificultad
+      options:
+        - Doesn't apply / No aplica
+        - Agent
+        - Secret Agent
+        - 00 Agent
+        - 007
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect? / ¿Qué pasó y qué esperabas?
+      description: What you were doing just before, and whether it happens every time. A photo or video helps a lot. / Qué estabas haciendo justo antes, y si pasa siempre. Una foto o un video ayudan mucho.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: log.txt (and crash.txt) / log.txt (y crash.txt)
+      description: |
+        Drag the files here, from `/data/reeye/` on the PS5 over FTP. Best with a fresh one: delete `log.txt`, make it happen again, then copy it. If it is over 25 MB, zip it. If there is no log.txt, say so.
+        Arrastrá los archivos acá, desde `/data/reeye/` en la PS5 por FTP. Mejor si es nuevo: borrá `log.txt`, hacé que pase de nuevo y copialo. Si pesa más de 25 MB, comprimilo en un zip. Si no hay log.txt, decilo.
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: Changed settings / Ajustes cambiados
+      description: What is in `/data/reeye/ge.toml`, if you have one / Lo que hay en `/data/reeye/ge.toml`, si lo tenés
+      render: toml
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before sending / Antes de enviar
+      options:
+        - label: It isn't in the known problems or in another issue / No está en los problemas conocidos ni en otro issue
+          required: true
+        - label: I attached no game files / No adjunté archivos del juego
+          required: true

@@ -10,6 +10,7 @@
 # work/game/   GoldenEye-Recomp's sources with patches/ applied, your default.xex in assets/, and generated/: the C++
 #              the recompiler makes from it
 # Run it again with another default.xex to recompile; what was downloaded and built is kept.
+# BOTS=1 ./setup.sh ... adds the test bots (patches/testbots/), for looking for bugs; releases are built without them.
 # REUNDR=/path/to/reUndr-ps5 uses a reUndr-ps5 checkout whose toolchain is already built (that build takes an hour
 # or more and needs Docker); a reKing checkout's deps/reUndr-ps5 is one.
 set -euo pipefail
@@ -151,7 +152,11 @@ mkdir -p "$G/assets"
 cp -r "$DEPS/GoldenEye-Recomp/." "$G/"
 rm -rf "$G/.git"
 for p in "$ROOT"/patches/goldeneye-*.patch; do [ -s "$p" ] && patch -s -d "$G" -p1 < "$p"; done
+if [ "${BOTS:-0}" = 1 ]; then
+    for p in "$ROOT"/patches/testbots/*.patch; do patch -s -d "$G" -p1 < "$p"; done
+    touch "$G/.testbots"  # build-ps5.sh puts "-testbots" in the version and the zip's name
+fi
 cp "$SRC/default.xex" "$G/assets/default.xex"
 (cd "$G" && LD_LIBRARY_PATH="$T" "$T/rexglue" codegen ge_manifest.toml)
 [ -d "$G/generated" ] || { echo "setup: the recompiler made no generated/ folder"; exit 1; }
-echo "setup: $(ls "$G"/generated/*.cpp | wc -l) generated sources; now ./build-ps5.sh"
+echo "setup: $(ls "$G"/generated/*.cpp | wc -l) generated sources$([ "${BOTS:-0}" = 1 ] && echo ", with the test bots" || true); now ./build-ps5.sh"

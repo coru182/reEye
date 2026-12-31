@@ -5,6 +5,7 @@ Applied by `setup.sh`, on clean checkouts:
 - `rexglue-*.patch`: changes to the ReXGlue SDK fork (`deps/rexglue`), applied with `git apply`.
 - `ffmpeg-*.patch`: changes to its FFmpeg submodule (`deps/rexglue/thirdparty/FFmpeg`, its own repository).
 - `goldeneye-*.patch`: changes to GoldenEye-Recomp's sources (`work/game`), applied with `patch -p1`.
+- `testbots/`: the test bots, applied after those only with `BOTS=1 ./setup.sh` ([its own README](testbots/README.md)).
 
 Keep every change behind `REX_PLATFORM_PS5` (or `__PROSPERO__`, `REXGLUE_PS5` in CMake) so the same tree still
 builds for Linux. See `docs/PORTING.md`.
@@ -295,33 +296,10 @@ for multiplayer; a level is "multiplayer" mostly because `getPlayerCount()` (0x8
 - **Players pass through each other** (0x820CDFA4, which replaces GoldenEye-Recomp's online-only hook there); guards
   still collide with every player.
 
-## goldeneye-testbots.patch
-
-The test bots (`ge_bots`): `src/ge_bots.cpp`, `src/ge_botnav.h` (the way) and `src/ge_botplans.h` (what to do in each
-mission). It applies after `goldeneye-coop.patch` and touches it in one place: a bot's control style is style 0.
-
-- **One hook** (0x820AE270, in the frame tick before the controllers are read at 0x8209FEE0). A virtual input driver
-  gives the runtime one pad per bot, merged with the real ones. The view angles (player + 0x254/0x264) are written
-  directly, no faster than a hand turns.
-- **The way**: A* over the level's floor tiles (stan; the first is at 0x82F6531C + 0x80) pulled straight through
-  their edges. Furniture isn't in the floor, so a bot that gets stuck searches a 42-unit grid around it with the
-  game's own line test (`stanTestLineUnobstructed` 0x82112020; top 0 and bottom 1 ignore heights, as a player's step
-  does). Doors: Cross at them, their key first (from the floor or the guard who has it), their switch (setup type 19)
-  or padlock (type 38).
-- **The plans**: each mission is a table of steps in groups (object tags, chr numbers and pads of its setup, and the
-  objective bit its script sets when the step worked). Both bots take steps of the first unfinished group.
-- **By force**: a bot stuck for 4 to 7 seconds is moved to the next point of its way, a door that doesn't open in 5
-  seconds is opened, a thing that takes no damage is destroyed. Each is a `reEye bots: FORCED` line in the log.
-- `ge_bots_stage` and the campaign start missions through the main loop's next stage (0x82423DFC). They also
-  set what the menus have selected (stage 0x8272B370, entry 0x8272B374, difficulty 0x8272B378): the end of a mission
-  reads that again to save its time and to fill the report page.
-- **No vibration** (0x824083A4, where the game's `XInputSetState` calls the system): the motor speeds are zeroed for a
-  controller a bot plays with, unless `ge_bots_vibration` is on. `ge_bots_still(port)` tells which those are.
-
 ## goldeneye-z-dualsense.patch
 
 What a DualSense does beyond the 360 controller: `src/ge_dualsense.cpp`, `src/ge_dualsense.h`, and its settings page in
-`ge_coop.cpp`. The `z` keeps it last: it builds on the patches above. The game side decides what each controller should
+`ge_coop.cpp`. The `z` keeps it after the patches above, which it builds on. The game side decides what each controller should
 feel, show and play; `ps5/dualsense_ps5.cpp` does it (elsewhere a stand-in, which writes it to the log when
 `REEYE_DUALSENSE_LOG` is set).
 
@@ -339,7 +317,6 @@ feel, show and play; `ps5/dualsense_ps5.cpp` does it (elsewhere a stand-in, whic
   number into a cue, `sfx.xsb` the cue into a wave, and `sfx.xwb` has it as 16-bit PCM.
 - **Gyro aiming** adds the controller's turn to the view angles (player + 0x254 / 0x264, degrees); `ge_gyro` 1 only
   while the player aims (+0x22C).
-- **A test bot's controller** (`ge_bots_still`) gets no knocks, no trigger effects and no gyro: nobody holds it.
 - **The settings page**: Help & Options has 7 entries now, DUALSENSE after CO-OP SETTINGS. Its list starts one row
   higher (0x8272C35C, 122 instead of 150), or the last one would sit on the bottom edge of the screen (330 high).
 
@@ -347,3 +324,15 @@ On the PS5: triggers, light and motion through libScePad; haptics and speaker th
 controller (types 10 and 4, 48 kHz, 256 samples), one thread for each controller, asleep when nothing plays. The
 actuators play the port only in vibration mode 1 and the motor levels work only in mode 2, so a controller changes to 1
 once its port is open and goes back to 2 if it fails.
+
+## goldeneye-zz-release.patch
+
+What a player and a bug report need: `src/ge_release.cpp`, `src/ge_release.h`.
+
+- **The version** is on the main menu, on its own line under the highlighted entry's hint (`ge_coop_main_hint`,
+  0x820F7C84). `build-ps5.sh` writes it (`VERSION`) into the program with the build's ID.
+- **The game's files** are checked before the runtime starts (`OnFinalizePaths` in `ge_app.h`). With something
+  missing, empty or one folder too deep, a screen lists it instead of a black picture, and a PS5 notification says the
+  first one.
+- **Another default.xex**: `build-ps5.sh` also writes the size and CRC-32 of the `default.xex` it was built from. A
+  player's that differs gets a warning in `log.txt`; the game starts anyway.

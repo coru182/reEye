@@ -1,0 +1,10 @@
+name: Idea / Sugerencia
+description: Something you'd like reEye to do / Algo que te gustaría que haga reEye
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like, and when would you use it? / ¿Qué te gustaría y cuándo lo usarías?
+    validations:
+      required: true

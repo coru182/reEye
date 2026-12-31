@@ -6,10 +6,10 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
      src/ge_ce_patches.cpp
      src/ge_coop.cpp
 +    src/ge_dualsense.cpp
-     src/ge_bots.cpp
  )
  
-@@ -42,3 +43,5 @@
+ if(WIN32)
+@@ -41,3 +42,5 @@
  set_target_properties(ge PROPERTIES OUTPUT_NAME "GoldenEye")
  
  rexglue_setup_target(ge)
@@ -18,7 +18,7 @@ diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 diff -ruN a/ge_config.toml b/ge_config.toml
 --- a/ge_config.toml
 +++ b/ge_config.toml
-@@ -763,6 +763,11 @@
+@@ -753,6 +753,11 @@
  address = 0x820BDDD8
  name = "ge_coop_player_tick"
  registers = []
@@ -54,7 +54,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
  REXCVAR_DECLARE(bool, ge_look_upright);  // ge_hooks.cpp: Look Up/Down starts on Upright
  REXCVAR_DEFINE_BOOL(ge_keep_bodies, true, "Gameplay",
                      "Dead guards stay on the floor until the mission ends (solo and co-op), instead of fading out");
-@@ -1602,8 +1609,20 @@
+@@ -1596,8 +1603,20 @@
  
  bool ge_water_only() { return g_water_only; }
  
@@ -75,7 +75,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
    if (g_players < 2) return;
    ShareItemNames();
    LogInventory();
-@@ -1735,9 +1754,10 @@
+@@ -1729,9 +1748,10 @@
    sub_820B3E90(*ctx, b);
  }
  
@@ -89,7 +89,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
  namespace {
  constexpr uint32_t kHelpIndex = 0x8272C358u;  // the highlighted entry (-1 none)
  constexpr uint32_t kHelpTop = 0x8272C35Cu;    // the first entry's y, then the spacing (floats)
-@@ -1745,13 +1765,34 @@
+@@ -1739,13 +1759,34 @@
  constexpr uint32_t kCursorOff = 0x82F60FA8u;  // the crosshair is on the screen's corner "back" spot, not the list
  constexpr uint32_t kLangBack = 0x9D66u;       // the list's last entry, BACK
  constexpr int kHelpCoop = 4;                  // CO-OP SETTINGS
@@ -127,7 +127,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
    switch (i) {
      case 0: return std::string("FRIENDLY FIRE: ") + (REXCVAR_GET(ge_friendly_fire) ? "ON" : "OFF");
      case 1: return std::string("SPLIT SCREEN: ") + (REXCVAR_GET(ge_coop_vertical) ? "SIDE BY SIDE" : "TOP AND BOTTOM");
-@@ -1771,7 +1812,25 @@
+@@ -1765,7 +1806,25 @@
    REXKRNL_INFO("reEye co-op: settings saved to {}", path.string());
  }
  
@@ -153,7 +153,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
    switch (i) {
      case 0: rex::cvar::SetFlagByName("ge_friendly_fire", REXCVAR_GET(ge_friendly_fire) ? "false" : "true"); break;
      case 1: rex::cvar::SetFlagByName("ge_coop_vertical", REXCVAR_GET(ge_coop_vertical) ? "false" : "true"); break;
-@@ -1791,53 +1850,62 @@
+@@ -1785,53 +1844,62 @@
  }  // namespace
  
  // 0x820FDDA0, the entry's lang id before langGet (r3, entry r29): the entries past the table's 5 (and every entry of
@@ -236,7 +236,7 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 diff -ruN a/src/ge_dualsense.cpp b/src/ge_dualsense.cpp
 --- a/src/ge_dualsense.cpp
 +++ b/src/ge_dualsense.cpp
-@@ -0,0 +1,488 @@
+@@ -0,0 +1,485 @@
 +// reEye: the DualSense in the missions. Once a tick for each player: their gun's trigger, their health on the light
 +// bar, a knock in the grips for each shot, hit and reload, the gun's small sounds on the controller's speaker, and
 +// aiming by turning the controller. ge_dualsense.h is what the controller side (ps5/dualsense_ps5.cpp) does with it.
@@ -277,7 +277,6 @@ diff -ruN a/src/ge_dualsense.cpp b/src/ge_dualsense.cpp
 +
 +// ge_coop.cpp: the controller of player i, 4 when they have none
 +uint32_t ge_player_port(int i);
-+bool ge_bots_still(uint32_t port);  // ge_bots.cpp: a bot has that controller, and it must stay still
 +
 +namespace {
 +using reeye::ds::Kick;
@@ -585,9 +584,7 @@ diff -ruN a/src/ge_dualsense.cpp b/src/ge_dualsense.cpp
 +  const bool playing = !down && LD32(b, p + kOffProp) != 0 && LD32(b, p + kOffWatch) == 0 &&
 +                       LD32(b, kControlsLocked) == 0 && LD32(b, p + kOffNoControl) == 0;
 +  const bool tank = playing && LD32(b, kInTank) == 1;
-+  // nobody holds a bot's controller, and it may be on a table: it stays still
-+  const bool held = !ge_bots_still(port);
-+  auto knock = [&](const Kick& k) { if (held) reeye::ds::Knock(port, k); };
++  auto knock = [&](const Kick& k) { reeye::ds::Knock(port, k); };
 +  Look look;
 +
 +  // the hands: shots, reloads
@@ -638,7 +635,7 @@ diff -ruN a/src/ge_dualsense.cpp b/src/ge_dualsense.cpp
 +  }
 +  f.health = health, f.armor = armor;
 +
-+  if (REXCVAR_GET(ge_triggers) && playing && held) {
++  if (REXCVAR_GET(ge_triggers) && playing) {
 +    if (tank) {
 +      look.r2 = FindGun(kTankShells)->pull;
 +    } else if (gun) {
@@ -656,7 +653,7 @@ diff -ruN a/src/ge_dualsense.cpp b/src/ge_dualsense.cpp
 +  if (REXCVAR_GET(ge_light_bar) && LD32(b, p + kOffNoControl) == 0)
 +    HealthLight(look, health, armor, down, f.was_hurt && timer - f.hurt < 6, timer);
 +  reeye::ds::Set(port, look);
-+  Gyro(b, p, port, playing && held);
++  Gyro(b, p, port, playing);
 +}
 +
 +// 0x82144920, the game plays a sound (number r4, sound manager r6): the ones the current player's hands and watch make

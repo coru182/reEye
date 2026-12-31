@@ -60,6 +60,17 @@ extern "C" int reeye_heapcheck_stats(uint64_t* allocations, uint64_t* scans, uin
                                      uint64_t* kept_bytes);
 // this build's ID (build-ps5.sh writes it: commit and time), in the log and crash.txt
 extern "C" const char reeye_build_id[];
+extern "C" const char reeye_version[];
+extern "C" int sceKernelSendNotificationRequest(int device, void* request, size_t size, int blocking);
+// a PS5 notification (src/ge_release.cpp too, when game files are missing)
+extern "C" void reeye_notify(const char* text) {
+  struct {
+    char reserved[45];
+    char message[3075];
+  } note{};
+  std::snprintf(note.message, sizeof note.message, "%s", text);
+  sceKernelSendNotificationRequest(0, &note, sizeof note, 0);
+}
 // faults the runtime's exception handler took (MMIO, the GPU's write watches): patches/rexglue-ps5.patch
 extern "C" uint64_t reeye_exception_count(void);
 
@@ -169,7 +180,7 @@ void PS5WindowedAppContext::RunMainLoop() {
   auto clock_real_start = std::chrono::steady_clock::now();
   uint64_t clock_guest_start = rex::chrono::Clock::QueryGuestTickCount();
   uint64_t faults_start = reeye_exception_count();
-  REXLOG_INFO("reEye: build {}", reeye_build_id);
+  REXLOG_INFO("reEye: version {}, build {}", reeye_version, reeye_build_id);
   // main started the heap checks before the log file was open
   if (g_heapcheck_stack_ns) {
     REXLOG_INFO("reEye: heap check on (a call stack takes {} us to record); damage goes to /data/reeye/heapcheck.txt",
@@ -246,7 +257,7 @@ extern "C" [[noreturn]] void __wrap_abort(void) {
     if (fd >= 0) {
       char line[160];
       // the program's load address, from where main is now and where the link put it (the symbol list's address)
-      int n = snprintf(line, sizeof line, "abort() called\nbuild %s\nmain at %p\nthread %p\n", reeye_build_id,
+      int n = snprintf(line, sizeof line, "abort() called\nversion %s\nbuild %s\nmain at %p\nthread %p\n", reeye_version, reeye_build_id,
                        reinterpret_cast<void*>(&main), reinterpret_cast<void*>(pthread_self()));
       write(fd, line, size_t(n));
       Frames frames{};
@@ -296,7 +307,7 @@ extern "C" int main(int argc, char** argv) {
   auto remaining = rex::cvar::Init(int(args.size() - 1), args.data());
   rex::cvar::ApplyEnvironment();
   rex::InitLoggingEarly();
-  REXLOG_INFO("reEye: starting (game files in {}, saves and settings in {})", kGameDir, kUserDir);
+  REXLOG_INFO("reEye {}: starting (game files in {}, saves and settings in {})", reeye_version, kGameDir, kUserDir);
   {
     uint64_t allocations, scans, checked, live, kept;
     if (reeye_heapcheck_stats(&allocations, &scans, &checked, &live, &kept)) {
@@ -322,6 +333,7 @@ extern "C" int main(int argc, char** argv) {
       result = EXIT_SUCCESS;
     } else {
       REXLOG_ERROR("reEye: the app failed to start (see the lines above)");
+      reeye_notify("reEye couldn't start. /data/reeye/log.txt says why.");
       result = EXIT_FAILURE;
     }
     app->InvokeOnDestroy();

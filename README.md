@@ -21,6 +21,8 @@
   &nbsp;·&nbsp;
   <a href="#settings">Settings</a>
   &nbsp;·&nbsp;
+  <a href="#known-problems">Known problems</a>
+  &nbsp;·&nbsp;
   <a href="#reporting-a-problem">Report a problem</a>
   &nbsp;·&nbsp;
   <a href="#for-developers">Build it yourself</a>
@@ -36,8 +38,9 @@
 > Please don't use this project with pirated copies of the game.
 
 > [!NOTE]
-> **Early test builds.** The 0.1.x releases are for testing on real consoles. The game has been played in 4K with
-> sound and the DualSense; expect rough edges elsewhere, and please [report](#reporting-a-problem) what you find.
+> **Public test release.** 0.3.0 is the first release for everyone. It has been played on real consoles in 4K,
+> alone and in co-op, but not every mission has: have a look at the [known problems](#known-problems) and please
+> [report](#reporting-a-problem) what you find.
 
 ## What it is
 
@@ -80,7 +83,8 @@ the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), and on reKing's PS5 p
    `PPSA99070` folder to `/data/homebrew/` on the console. The **reEye** tile appears on the home screen after
    about 30 seconds.
 2. **Your game files.** Create `/data/reeye/game/` on the console and copy the game's extracted files into it
-   (`default.xex` and everything next to it).
+   (`default.xex` and everything next to it: the `files` folder, `music.*` and `sfx.*`). If something is missing,
+   reEye says what on the screen when it starts.
 3. **Play.** Start the tile. The first time through each scene there may be short pauses while shaders compile;
    they are kept in `/data/reeye/user/cache/` for the next time.
 
@@ -103,8 +107,7 @@ The controller of the PS5 user who started the app is player 1.
 ### DualSense
 
 Help & Options > DualSense turns each of these on and off, in the menus before a mission (saved to `ge.toml`). They
-work for every player with a DualSense, solo and in split screen. They are new, and not tried on a console yet: if you
-feel no vibration at all, set it to Classic.
+work for every player with a DualSense, solo and in split screen. If you feel no vibration at all, set it to Classic.
 
 - **Adaptive triggers.** R2 is each gun's own trigger: light on the silenced PP7, a hard break on the magnum, the
   shotgun and the rocket launcher. The shot leaves where the trigger gives way. Automatic guns shake it at their own
@@ -118,8 +121,6 @@ feel no vibration at all, set it to Classic.
 - **Controller speaker.** Your own reloads, empty clicks, pickups and watch also sound on the controller.
 - **Gyro aiming.** Off at first. *While aiming* turns the view as you turn the controller with L2 held; *always* does
   it all the time.
-
-A controller played by a test bot gets no knocks and no trigger effects, unless `ge_bots_vibration` is on.
 
 **Split screen (up to 4 players):** each extra player needs a PS5 user signed in on their controller (a guest is
 fine): press the PS button on the controller and pick a user. The app gives controllers 2 to 4 to those users in
@@ -146,16 +147,6 @@ tested:
 - Players pass through each other, and there is no intro flyby.
 - Start opens the watch (objectives, options) for the player who presses it, full screen, and pauses everyone. That
   player uses it with their own controller (their own control style and options, too), and only they can close it.
-
-**Test bots:** two bots can play the campaign on their own, to look for bugs by watching. In a mission, hold both
-sticks in (L3 + R3) for a second: the first time players 1 and 2 become bots, the second time only player 2 (a partner
-for one person), the third time they're off. Player 2's bot needs a co-op mission; with `ge_bots = 1` or `2` in
-`ge.toml` the menus offer co-op even with one controller, as the bots bring their own. After a mission the bots go on
-with the next one. While you use a controller, its bot waits, and takes over again 4 seconds after you let go. A
-controller a bot plays with doesn't vibrate, so it can lie on a table (`ge_bots_vibration = true` brings it back). They
-don't run out of ammo and hardly ever go down (`ge_bots_immortal`). `log.txt` tells what they do in its `reEye bots:`
-lines; `FORCED` (something they couldn't do by playing, so it was done for them), `GAVE UP` and `FAILED` are the ones
-to look at.
 
 ## Settings
 
@@ -184,12 +175,6 @@ not comments).
 | `ge_gyro` | `0` | Aim by turning the controller: `0` off, `1` while aiming (L2), `2` always. |
 | `ge_gyro_sens` | `1.5` | How far the view turns for a turn of the controller (0.1 to 10). |
 | `ge_pad_speaker_volume` | `0.7` | How loud the controller's speaker is (0 to 1). |
-| `ge_bots` | `0` | Test bots: `1` plays players 1 and 2, `2` only player 2, `0` none. L3 + R3 for a second changes it while playing. |
-| `ge_bots_stage` | `-1` | With `ge_bots`, the mission the bots start by themselves when the game opens: `1` (Dam) to `20` (Egypt). `-1`: none. |
-| `ge_bots_difficulty` | `-1` | The difficulty of the missions the bots start: `0` Agent, `1` Secret Agent, `2` 00 Agent, `-1` the one selected. |
-| `ge_bots_campaign` | `true` | When a mission ends, the bots start the next one. `false`: they stop at the menu. |
-| `ge_bots_vibration` | `false` | A controller vibrates while a bot plays with it. |
-| `ge_bots_immortal` | `true` | The bots don't run out of ammo and hardly ever go down, and the people they must protect are hard to kill. |
 | `ge_late_flip` | `true` | A frame that takes longer than 1/60 s is shown as soon as it is ready. `false`: it waits for the next 1/60 s as in the original, so busy scenes drop from 60 to 30 fps. |
 | `vulkan_reuse_texture_sets` | `true` | Consecutive draws with the same textures share them, which is less work per draw. Try `false` if textures look wrong. |
 | `async_shader_compilation` | `false` | `true` compiles shaders in the background: no pauses, but frames that need a shader still compiling are skipped. |
@@ -214,11 +199,25 @@ The app's `README.txt` has the same list.
 | `/data/reeye/log.txt` | The log. It grows with every start: delete it now and then |
 | `/data/reeye/crash.txt` | Written if the app aborts |
 
+## Known problems
+
+No need to report these, unless you know something new about them:
+
+- **Dam, co-op:** the sky can look wrong in split screen.
+- **Facility, co-op:** nobody is visible in the ending cutscene.
+- **Busy scenes** can drop below 60 fps, more so in split screen. A lower resolution doesn't help much: the
+  processor is the limit there, not the graphics.
+- **Short pauses** the first time a scene or effect shows, while its shaders compile. They are kept for the next time.
+- **Frigate's bombs** blow up if you press the action button on them, as in the original: select the bomb defuser and
+  fire it at them.
+- **Frigate on 00 Agent** needs all five hostages alive. That is the original's rule too.
+- **Tanks in co-op** take one driver; the other players stay on foot.
+
 ## Reporting a problem
 
-Open an [issue](../../issues): say what you were doing, what you expected and what happened, with a screenshot if you
-can. Delete `/data/reeye/log.txt`, make it happen again, and attach the new `log.txt` (and `crash.txt` if there is
-one). **Never attach game files.**
+Open an [issue](../../issues/new/choose); the form asks for all that's needed, in English or Spanish. The version is
+on the main menu, under the highlighted entry. Delete `/data/reeye/log.txt`, make it happen again, and attach the new
+`log.txt` (and `crash.txt` if there is one). **Never attach game files.**
 
 ## For developers
 
@@ -251,6 +250,10 @@ toolchain instead of building it again (about an hour):
 REUNDR=/path/to/reKing/deps/reUndr-ps5 ./setup.sh /path/to/xbla-files
 REUNDR=/path/to/reKing/deps/reUndr-ps5 ./build-ps5.sh
 ```
+
+For the test bots, which play the campaign on their own to look for bugs, run `BOTS=1 ./setup.sh ...` instead: they are
+explained in [`patches/testbots/README.md`](patches/testbots/README.md). The releases don't have them, and the zip of a
+build with them ends in `-testbots`.
 
 Changes to `patches/` reach the build only through `setup.sh` (it checks the sources out again and applies them).
 
@@ -301,7 +304,7 @@ version. GitHub can do it all:
 2. **For each version:** set `VERSION` in `build-ps5.sh` (and `contentVersion` in `package/sce_sys/param.json`), add
    a `## <version>` section to `CHANGELOG.md`, and push.
 3. **Actions > Build reEye > Run workflow.** Tick **Publish the release** to publish it straight away; otherwise it
-   is a draft only you see, to publish from **Releases** when you're ready. 0.x versions are marked as pre-releases.
+   is a draft only you see, to publish from **Releases** when you're ready.
    The release is `v<version>`, titled `reEye <version>`, with the text of `.github/release-notes.md` and
    `PPSA99070-<version>.zip` attached. Running it again for the same version replaces the zip.
 

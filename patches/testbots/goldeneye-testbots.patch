@@ -1,10 +1,10 @@
 diff -ruN a/CMakeLists.txt b/CMakeLists.txt
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -22,6 +22,7 @@
-     src/ge_username.cpp
-     src/ge_ce_patches.cpp
+@@ -24,6 +24,7 @@
      src/ge_coop.cpp
+     src/ge_dualsense.cpp
+     src/ge_release.cpp
 +    src/ge_bots.cpp
  )
  
@@ -2433,7 +2433,7 @@ diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
 --- a/src/ge_coop.cpp
 +++ b/src/ge_coop.cpp
-@@ -406,11 +406,17 @@
+@@ -414,11 +414,17 @@
  int8_t g_told_option[4][kOptions] = {};  // the value last logged for each player's option (0 = none yet)
  }  // namespace
  
@@ -2452,3 +2452,43 @@ diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
    if (!OtherPlayer(player)) return false;
    int style = g_style[player];
    if (style < 0) {
+diff -ruN a/src/ge_dualsense.cpp b/src/ge_dualsense.cpp
+--- a/src/ge_dualsense.cpp
++++ b/src/ge_dualsense.cpp
+@@ -38,6 +38,7 @@
+ 
+ // ge_coop.cpp: the controller of player i, 4 when they have none
+ uint32_t ge_player_port(int i);
++bool ge_bots_still(uint32_t port);  // ge_bots.cpp: a bot has that controller, and it must stay still
+ 
+ namespace {
+ using reeye::ds::Kick;
+@@ -345,7 +346,9 @@
+   const bool playing = !down && LD32(b, p + kOffProp) != 0 && LD32(b, p + kOffWatch) == 0 &&
+                        LD32(b, kControlsLocked) == 0 && LD32(b, p + kOffNoControl) == 0;
+   const bool tank = playing && LD32(b, kInTank) == 1;
+-  auto knock = [&](const Kick& k) { reeye::ds::Knock(port, k); };
++  // nobody holds a bot's controller, and it may be on a table: it stays still
++  const bool held = !ge_bots_still(port);
++  auto knock = [&](const Kick& k) { if (held) reeye::ds::Knock(port, k); };
+   Look look;
+ 
+   // the hands: shots, reloads
+@@ -396,7 +399,7 @@
+   }
+   f.health = health, f.armor = armor;
+ 
+-  if (REXCVAR_GET(ge_triggers) && playing) {
++  if (REXCVAR_GET(ge_triggers) && playing && held) {
+     if (tank) {
+       look.r2 = FindGun(kTankShells)->pull;
+     } else if (gun) {
+@@ -414,7 +417,7 @@
+   if (REXCVAR_GET(ge_light_bar) && LD32(b, p + kOffNoControl) == 0)
+     HealthLight(look, health, armor, down, f.was_hurt && timer - f.hurt < 6, timer);
+   reeye::ds::Set(port, look);
+-  Gyro(b, p, port, playing);
++  Gyro(b, p, port, playing && held);
+ }
+ 
+ // 0x82144920, the game plays a sound (number r4, sound manager r6): the ones the current player's hands and watch make

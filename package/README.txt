@@ -10,7 +10,8 @@ Install
 2. Over FTP, copy the whole PPSA99070 folder to /data/homebrew/ on the PS5.
    ShadowMountPlus adds a "reEye" tile to the home screen (give it about 30 seconds).
 3. Over FTP, create the folder /data/reeye/game/ and copy the game's extracted XBLA files into it
-   (default.xex and everything next to it).
+   (default.xex and everything next to it: the files folder, music.* and sfx.*). If something is missing, reEye
+   says what on the screen when it starts.
 4. Start the reEye tile.
 
 The first time through each scene there may be short pauses while shaders compile. They are kept in
@@ -56,9 +57,6 @@ comments not).
   ge_pad_speaker_volume = 0.7   how loud, 0 to 1
   ge_gyro = 0                   aim by turning the controller: 0 = off, 1 = while aiming (L2), 2 = always
   ge_gyro_sens = 1.5            how far the view turns for a turn of the controller
-  ge_bots = 0                  test bots that play the campaign: 1 = players 1 and 2, 2 = only player 2, 0 = off
-                               (or hold both sticks in, L3 + R3, for a second in a mission)
-  ge_bots_stage = -1           the mission they start by themselves, 1 (Dam) to 20 (Egypt); -1 = none
   ge_melee = true               R3 hits with the gun in your hand (default); false = R3 crouches as before
   ge_remaster_water = true      Frigate's sea drawn with the classic water in the remastered graphics (default)
   ge_coop_vertical = false      two-player co-op split side by side (true) or top and bottom (false, default)
@@ -83,7 +81,9 @@ Your files
 
 Reporting a problem
 -------------------
-Open an issue at https://github.com/coru182/reEye/issues: what you were doing, what you expected and what happened.
+Known problems: https://github.com/coru182/reEye#known-problems
+Open an issue at https://github.com/coru182/reEye/issues: the version (on the main menu, under the highlighted entry),
+what you were doing, what you expected and what happened.
 Delete log.txt, make it happen again, and attach log.txt (and crash.txt if there is one). Never attach game files.
 
 Licences

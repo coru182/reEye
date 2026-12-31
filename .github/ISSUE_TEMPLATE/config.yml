@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Known problems / Problemas conocidos
+    url: https://github.com/coru182/reEye#known-problems
+    about: Look here first, it may be on the list / Mirá primero acá, puede que ya esté en la lista
+  - name: How to install / Cómo instalarlo
+    url: https://github.com/coru182/reEye#install
+    about: Where the app and your game files go / Dónde van la app y tus archivos del juego

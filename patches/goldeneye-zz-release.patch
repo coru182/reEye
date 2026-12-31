@@ -1,0 +1,316 @@
+diff -ruN a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -23,6 +23,7 @@
+     src/ge_ce_patches.cpp
+     src/ge_coop.cpp
+     src/ge_dualsense.cpp
++    src/ge_release.cpp
+ )
+ 
+ if(WIN32)
+diff -ruN a/src/ge_app.h b/src/ge_app.h
+--- a/src/ge_app.h
++++ b/src/ge_app.h
+@@ -14,10 +14,14 @@
+ #include <rex/ui/window.h>
+ #include <rex/ui/windowed_app_context.h>
+ 
++#include <functional>
++#include <memory>
++#include <optional>
+ #include <string>
+ 
+ #include "ge_menu.h"
+ #include "ge_postfx.h"
++#include "ge_release.h"
+ 
+ // Relaunch the current executable as a fresh process (implemented in
+ // ge_hooks.cpp, which owns the Win32 includes). Used by the ONLINE menu's
+@@ -80,6 +84,17 @@
+     // prompt. They apply on the Save & Restart the ONLINE tab triggers.
+   }
+ 
++  // reEye: with game files missing, a screen that says which instead of the game (no path: the app waits, showing it)
++  std::optional<rex::PathConfig> OnFinalizePaths(const rex::PathConfig& defaults,
++                                                 std::function<void(rex::PathConfig)> resume) override {
++    (void)resume;
++    if (defaults.game_data_root.empty()) return defaults;
++    auto problems = ge::GameFileProblems(defaults.game_data_root);
++    if (problems.empty() || !imgui_drawer()) return defaults;
++    game_files_ = std::make_unique<ge::GameFilesScreen>(imgui_drawer(), defaults.game_data_root, std::move(problems));
++    return std::nullopt;
++  }
++
+   // Tear down the menu, overlay and keybind before the drawer is destroyed.
+   void OnShutdown() override {
+     rex::ui::UnregisterBind("bind_pause_menu");
+@@ -90,6 +105,7 @@
+       menu_ = nullptr;
+     }
+     postfx_.reset();
++    game_files_.reset();
+   }
+ 
+  private:
+@@ -143,5 +159,6 @@
+   }
+ 
+   GeMenuDialog* menu_ = nullptr;  // non-owning; self-deletes via the drawer
++  std::unique_ptr<ge::GameFilesScreen> game_files_;  // only when game files are missing
+   std::unique_ptr<ge::PostFxOverlay> postfx_;       // always-on filter layer
+ };
+diff -ruN a/src/ge_coop.cpp b/src/ge_coop.cpp
+--- a/src/ge_coop.cpp
++++ b/src/ge_coop.cpp
+@@ -30,6 +30,7 @@
+ #include <vector>
+ 
+ #include "ge_init.h"  // PPCRegister/PPCContext + generated function decls
++#include "ge_release.h"
+ #include <rex/cvar.h>
+ #include <rex/filesystem.h>
+ #include <rex/hook.h>
+@@ -553,13 +554,13 @@
+ // The choices in words, for the menus.
+ void ChoiceLine(char* line, size_t size) {
+   const int n = PortsOn();
+-  const char* ff = "\nMore in Help & Options: Co-op settings.";
++  const char* ff = "\nMore in Help & Options.";
+   if (!CoopChosen()) {
+     std::snprintf(line, size, "One player. Triangle: split screen.");
+   } else if (n >= 2) {
+     std::snprintf(line, size, "Split screen for %d players. Triangle: one player.%s", n, ff);
+   } else {
+-    std::snprintf(line, size, "Split screen: turn on a 2nd controller. Triangle: one player.%s", ff);
++    std::snprintf(line, size, "Split screen: turn on a 2nd controller. Triangle: one player.");
+   }
+ }
+ 
+@@ -585,13 +586,19 @@
+   r3.u64 = MenuText(buffer, "CO-OP MISSION", 0);
+ }
+ 
+-// 0x820F7C84, after langGet(the highlighted entry's hint) (r3): SELECT MISSION's says co-op or one player.
++// 0x820F7C84, after langGet(the highlighted entry's hint) (r3): SELECT MISSION's says co-op or one player, and all
++// have reEye's version on a line below.
+ void ge_coop_main_hint(PPCRegister& r3, PPCRegister& r26) {
+   static uint32_t buffer = 0;
+-  if (r26.u32 != 0 || !r3.u32) return;
++  if (!r3.u32) return;
++  const std::string version = "\n" + ge::VersionText();
++  if (r26.u32 != 0) {
++    r3.u64 = MenuText(buffer, version.c_str(), r3.u32, true);
++    return;
++  }
+   char line[160];
+   ChoiceLine(line, sizeof line);
+-  r3.u64 = MenuText(buffer, line, 0);
++  r3.u64 = MenuText(buffer, (line + version).c_str(), 0);
+ }
+ 
+ // The pause watch draws for the full screen (its text is placed for 640x480), so in a split screen it ran off its
+diff -ruN a/src/ge_release.cpp b/src/ge_release.cpp
+--- a/src/ge_release.cpp
++++ b/src/ge_release.cpp
+@@ -0,0 +1,165 @@
++// reEye: the version on the main menu and the check of the game's files (ge_release.h).
++#include "ge_release.h"
++
++#include <algorithm>
++#include <array>
++#include <cctype>
++#include <cstdint>
++#include <cstdio>
++#include <fstream>
++#include <string_view>
++
++#include <imgui.h>
++
++#include <rex/logging.h>
++
++// From the PS5 build (build-ps5.sh writes the first three, ps5/app_ps5.cpp has the last); absent in a PC build.
++extern "C" {
++__attribute__((weak)) extern const char reeye_version[];
++__attribute__((weak)) extern const uint32_t reeye_xex_size;
++__attribute__((weak)) extern const uint32_t reeye_xex_crc32;
++__attribute__((weak)) void reeye_notify(const char* text);
++}
++
++namespace ge {
++namespace {
++namespace fs = std::filesystem;
++
++bool SameName(std::string_view a, std::string_view b) {
++  return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](unsigned char x, unsigned char y) {
++           return std::tolower(x) == std::tolower(y);
++         });
++}
++
++// `name` in `dir`, whatever its case (the runtime finds the game's files that way too); empty when it isn't there
++fs::path Child(const fs::path& dir, std::string_view name) {
++  std::error_code ec;
++  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
++    if (SameName(it->path().filename().string(), name)) return it->path();
++  }
++  return {};
++}
++
++uint32_t FileCrc32(const fs::path& path) {
++  std::array<uint32_t, 256> table;
++  for (uint32_t i = 0; i < 256; ++i) {
++    uint32_t c = i;
++    for (int k = 0; k < 8; ++k) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
++    table[i] = c;
++  }
++  std::ifstream in(path, std::ios::binary);
++  std::vector<char> buffer(1 << 20);
++  uint32_t crc = ~0u;
++  while (in) {
++    in.read(buffer.data(), std::streamsize(buffer.size()));
++    for (std::streamsize i = 0; i < in.gcount(); ++i) crc = table[(crc ^ uint8_t(buffer[size_t(i)])) & 0xFF] ^ (crc >> 8);
++  }
++  return ~crc;
++}
++}  // namespace
++
++std::string VersionText() {
++  return &reeye_version[0] ? std::string("reEye ") + reeye_version : std::string("reEye (PC build)");
++}
++
++std::vector<std::string> GameFileProblems(const fs::path& game) {
++  std::vector<std::string> problems;
++  std::error_code ec;
++  if (!fs::is_directory(game, ec)) return {"The folder " + game.string() + " isn't there."};
++
++  const fs::path xex = game / "default.xex";
++  if (!fs::is_regular_file(xex, ec)) {
++    // the usual slip: the folder was copied, not what is in it
++    for (fs::directory_iterator it(game, ec), end; !ec && it != end; it.increment(ec)) {
++      std::error_code sub;
++      if (it->is_directory(sub) && fs::is_regular_file(it->path() / "default.xex", sub)) {
++        return {"The files are one folder too deep, in " + it->path().string() + ". Move everything in it up to " +
++                game.string() + "."};
++      }
++    }
++    const fs::path other = Child(game, "default.xex");
++    problems.push_back(other.empty() ? "default.xex is missing."
++                                     : other.filename().string() + " must be named default.xex, in lower case.");
++  } else {
++    char magic[4] = {};
++    std::ifstream(xex, std::ios::binary).read(magic, 4);
++    if (std::string_view(magic, 4) != "XEX2") {
++      problems.push_back("default.xex is damaged or isn't an Xbox 360 program. Copy it again.");
++    } else if (&reeye_xex_size && &reeye_xex_crc32) {
++      const uint64_t size = fs::file_size(xex, ec);
++      const uint32_t crc = FileCrc32(xex);
++      if (size != reeye_xex_size || crc != reeye_xex_crc32) {
++        REXLOG_WARN("reEye: default.xex is not the one this app was made from ({} bytes, crc {:08x}; expected {}, {:08x})",
++                    size, crc, reeye_xex_size, reeye_xex_crc32);
++      } else {
++        REXLOG_INFO("reEye: default.xex is the one this app was made from");
++      }
++    }
++  }
++
++  for (const char* name : {"files", "music.xgs", "music.xsb", "music.xwb", "sfx.xgs", "sfx.xsb", "sfx.xwb"}) {
++    const fs::path path = Child(game, name);
++    if (path.empty()) {
++      problems.push_back(std::string(name) + (SameName(name, "files") ? " (a folder) is missing." : " is missing."));
++    } else if (fs::is_empty(path, ec)) {
++      problems.push_back(path.filename().string() + " is empty. Copy it again.");
++    }
++  }
++  const fs::path files = Child(game, "files");
++  if (!files.empty()) {
++    for (const char* name : {"loc", "misc", "new", "original", "texture"}) {
++      if (Child(files, name).empty()) problems.push_back(std::string("files/") + name + " (a folder) is missing.");
++    }
++  }
++  return problems;
++}
++
++GameFilesScreen::GameFilesScreen(rex::ui::ImGuiDrawer* drawer, const fs::path& game, std::vector<std::string> problems)
++    : ImGuiDialog(drawer), game_(game.string()), problems_(std::move(problems)) {
++  for (const auto& p : problems_) REXLOG_ERROR("reEye: game files: {}", p);
++  if (&reeye_notify) {
++    std::string note = "reEye can't start the game: " + problems_[0];
++    if (problems_.size() > 1) note += " (and " + std::to_string(problems_.size() - 1) + " more)";
++    reeye_notify((note + "\nGame files go in " + game_).c_str());
++  }
++}
++
++void GameFilesScreen::OnDraw(ImGuiIO& io) {
++  const float w = io.DisplaySize.x, h = io.DisplaySize.y;
++  if (w <= 0.0f || h <= 0.0f) return;
++  ImGui::SetNextWindowPos(ImVec2(0, 0));
++  ImGui::SetNextWindowSize(io.DisplaySize);
++  // away from the edges a TV may cut
++  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(w * 0.08f, h * 0.1f));
++  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
++  ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(10, 12, 16, 255));
++  if (ImGui::Begin("##reeye_game_files", nullptr,
++                   ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs |
++                       ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoSavedSettings)) {
++    ImGui::SetWindowFontScale(1.0f);  // the window keeps the last frame's scale
++    const float line = ImGui::GetFontSize();
++    auto text = [&](float height, ImU32 color, const std::string& s) {
++      ImGui::SetWindowFontScale(h * height / line);
++      ImGui::PushStyleColor(ImGuiCol_Text, color);
++      ImGui::PushTextWrapPos(w * 0.92f);
++      ImGui::TextUnformatted(s.c_str());
++      ImGui::PopTextWrapPos();
++      ImGui::PopStyleColor();
++    };
++    const ImU32 gold = IM_COL32(228, 181, 74, 255), white = IM_COL32(235, 235, 235, 255),
++                gray = IM_COL32(150, 155, 165, 255);
++    text(0.06f, gold, "GAME FILES NEEDED");
++    text(0.034f, white, "\nreEye found a problem with your copy of the game's files:\n\n");
++    constexpr size_t kShown = 8;
++    for (size_t i = 0; i < std::min(problems_.size(), kShown); ++i) text(0.034f, white, "-  " + problems_[i]);
++    if (problems_.size() > kShown) text(0.034f, white, "-  and " + std::to_string(problems_.size() - kShown) + " more");
++    text(0.034f, white,
++         "\nCopy default.xex and everything next to it (your own GoldenEye XBLA files) to\n" + game_ +
++             "\nover FTP. Then close reEye and start it again.\n\n");
++    text(0.026f, gray, VersionText());
++  }
++  ImGui::End();
++  ImGui::PopStyleColor();
++  ImGui::PopStyleVar(2);
++}
++}  // namespace ge
+diff -ruN a/src/ge_release.h b/src/ge_release.h
+--- a/src/ge_release.h
++++ b/src/ge_release.h
+@@ -0,0 +1,31 @@
++// reEye: what a player needs to see: which version runs, and what is wrong with the game's files.
++#pragma once
++
++#include <filesystem>
++#include <string>
++#include <vector>
++
++#include <rex/ui/imgui_dialog.h>
++
++namespace ge {
++// "reEye 0.3.0": build-ps5.sh's VERSION ("reEye (PC build)" elsewhere)
++std::string VersionText();
++
++// What keeps the game from starting, one line each: files missing from `game`, empty or one folder too deep.
++// Empty when all is there. It also logs a default.xex that isn't the one this app was recompiled from.
++std::vector<std::string> GameFileProblems(const std::filesystem::path& game);
++
++// Instead of the game, when GameFileProblems found any: the list and how to fix it, full screen. On the PS5 a system
++// notification says it too.
++class GameFilesScreen : public rex::ui::ImGuiDialog {
++ public:
++  GameFilesScreen(rex::ui::ImGuiDrawer* drawer, const std::filesystem::path& game, std::vector<std::string> problems);
++
++ protected:
++  void OnDraw(ImGuiIO& io) override;
++
++ private:
++  std::string game_;
++  std::vector<std::string> problems_;
++};
++}  // namespace ge

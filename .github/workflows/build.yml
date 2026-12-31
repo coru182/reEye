@@ -123,13 +123,11 @@ jobs:
         run: |
           tag=v$VERSION
           zip=build-ps5/PPSA99070-$VERSION.zip
-          # 0.x versions are test builds: pre-releases
-          prerelease=(); case "$VERSION" in 0.*) prerelease=(--prerelease) ;; esac
           if gh release view "$tag" > /dev/null 2>&1; then
             gh release upload "$tag" "$zip" --clobber
             echo "The app replaced the one in release $tag"
           else
-            gh release create "$tag" "$zip" --draft "${prerelease[@]}" --target "$GITHUB_SHA" \
+            gh release create "$tag" "$zip" --draft --target "$GITHUB_SHA" \
               --title "reEye $VERSION" --notes-file .github/release-notes.md
           fi
           if [ "$PUBLISH" = true ]; then

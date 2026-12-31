@@ -44,8 +44,10 @@ mission). It applies after every
   objective bit its script sets when the step worked). Both bots take steps of the first unfinished group.
 - **By force**: a bot stuck for 4 to 7 seconds is moved to the next point of its way, a door that doesn't open in 5
   seconds is opened, a thing that takes no damage is destroyed. Each is a `reEye bots: FORCED` line in the log.
-- `ge_bots_stage` and the campaign start missions through the main loop's next stage (0x82423DFC). They also
-  set what the menus have selected (stage 0x8272B370, entry 0x8272B374, difficulty 0x8272B378): the end of a mission
-  reads that again to save its time and to fill the report page.
+- `ge_bots_stage` and the campaign select the mission in the menus (stage 0x8272B370, entry 0x8272B374, difficulty
+  0x8272B378) and send them to their "run the mission" screen (0xC, through 0x8272B360), as a person's Start does.
+  Up to 0.2.29 they only set the main loop's next stage (0x82423DFC): the menus stayed on the last mission's report
+  (screen 0xD), and when the new mission ended that screen used its folder (0x82F61048), freed since. That was the
+  crash after Bunker 2 and after Depot (0x820EC288 from 0x820F9200). Only the bots could start a mission that way.
 - **No vibration** (0x824083A4, where the game's `XInputSetState` calls the system): the motor speeds are zeroed for a
   controller a bot plays with, unless `ge_bots_vibration` is on. `ge_bots_still(port)` tells which those are.

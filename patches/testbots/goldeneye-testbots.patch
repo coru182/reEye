@@ -791,7 +791,7 @@ diff -ruN a/src/ge_botplans.h b/src/ge_botplans.h
 diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 --- a/src/ge_bots.cpp
 +++ b/src/ge_bots.cpp
-@@ -0,0 +1,1638 @@
+@@ -0,0 +1,1641 @@
 +// reEye: test bots. Two bots play the campaign on their own, as players 1 and 2, so bugs can be watched for instead of
 +// played for. They walk (ge_botnav.h), open doors, shoot, pick up and use what each mission needs (ge_botplans.h) and
 +// go on with the next mission. Off until ge_bots says so, or both sticks are clicked for a second.
@@ -850,7 +850,6 @@ diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 +constexpr uint32_t kPlayers = 0x82F1FA98u;       // g_playerPointers[4]
 +constexpr uint32_t kCurPlayerNum = 0x82F1FC70u;  // player_num
 +constexpr uint32_t kStageNum = 0x82423E00u;      // the current stage
-+constexpr uint32_t kNextStage = 0x82423DFCu;     // the stage to load at the next frame (bossSetLoadedStage)
 +constexpr uint32_t kStageTitle = 0x5A;
 +constexpr uint32_t kDifficulty = 0x82F1E724u;
 +// what the menus have selected: the stage, its entry in their table of missions, the difficulty. The end of a mission
@@ -858,6 +857,8 @@ diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 +constexpr uint32_t kMenuStage = 0x8272B370u;
 +constexpr uint32_t kMenuEntry = 0x8272B374u;
 +constexpr uint32_t kMenuDifficulty = 0x8272B378u;
++constexpr uint32_t kMenuGoTo = 0x8272B360u;  // the screen the menus go to next, -1 for none
++constexpr uint32_t kMenuRunMission = 0xCu;    // the one that starts the selected mission
 +constexpr uint32_t kMenuTable = 0x8272B570u;  // 0x1C bytes each: +8 stage (-1 for a heading), +0x14 mission 0 to 19
 +constexpr uint32_t kMenuTableEntries = 29u;
 +constexpr uint32_t kWatchLaser = 0x17;           // the item
@@ -2390,7 +2391,9 @@ diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 +          ST32(b, kMenuDifficulty, LD32(b, kDifficulty));
 +          break;
 +        }
-+      ST32(b, kNextStage, gebots::MissionStage(g_next));
++      // started from the menus' own screen for it, as a person does. Setting the next stage alone leaves them on the
++      // mission report, and at the end of this mission they go on with that report's folder, freed long ago: a crash.
++      ST32(b, kMenuGoTo, kMenuRunMission);
 +    }
 +    return;
 +  }

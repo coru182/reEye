@@ -42,6 +42,11 @@
 > alone and in co-op, but not every mission has: have a look at the [known problems](#known-problems) and please
 > [report](#reporting-a-problem) what you find.
 
+<p align="center">
+  <img src="docs/media/coop-control-room.jpg" alt="Two players fight guards in the bunker's control room, one view above the other" width="100%">
+  <br><i>The campaign in split-screen co-op, captured on a PS5 in 4K.</i>
+</p>
+
 ## What it is
 
 The Xbox 360 game's code is translated into C++ ahead of time and compiled for the PS5, as
@@ -70,6 +75,15 @@ the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), and on reKing's PS5 p
   included: turn on a second controller before a mission starts.
 - **Shaders kept.** Shaders compile the first time a scene needs them and are kept on the console, so the next time
   through is smooth.
+
+## Screenshots
+
+All from two-player co-op missions on a PS5.
+
+| | |
+| --- | --- |
+| <img src="docs/media/coop-hat.jpg" alt="The partner wears a guard's beret"><br>Shoot a guard's hat off, put it on, and your partner sees it. | <img src="docs/media/coop-archives.jpg" alt="A shootout among broken furniture in Archives"><br>Archives: guards go after whoever is nearest. |
+| <img src="docs/media/coop-objective.jpg" alt="Both views say Objective B: Completed"><br>Depot: an objective one player completes counts for both. | <img src="docs/media/coop-streets.jpg" alt="Both views show the mission's message and timer in Streets"><br>Streets: both players get the messages and the timer. |
 
 ## Requirements
 

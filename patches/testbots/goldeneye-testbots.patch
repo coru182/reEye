@@ -791,7 +791,7 @@ diff -ruN a/src/ge_botplans.h b/src/ge_botplans.h
 diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 --- a/src/ge_bots.cpp
 +++ b/src/ge_bots.cpp
-@@ -0,0 +1,1641 @@
+@@ -0,0 +1,1650 @@
 +// reEye: test bots. Two bots play the campaign on their own, as players 1 and 2, so bugs can be watched for instead of
 +// played for. They walk (ge_botnav.h), open doors, shoot, pick up and use what each mission needs (ge_botplans.h) and
 +// go on with the next mission. Off until ge_bots says so, or both sticks are clicked for a second.
@@ -864,6 +864,8 @@ diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 +constexpr uint32_t kWatchLaser = 0x17;           // the item
 +constexpr uint32_t kGlobalTimer = 0x82F1E718u;    // frames since the stage started
 +constexpr uint32_t kControlsLocked = 0x82F1E70Cu;
++constexpr uint32_t kCameraMode = 0x82F1F920u;  // 7: the camera of a mission's ending, which waits for a button
++constexpr uint32_t kCameraEnding = 7;
 +constexpr uint32_t kMainPad = 0x8272B3D8u;
 +constexpr uint32_t kGameMode = 0x8272B36Cu;       // 2 = multiplayer
 +constexpr uint32_t kSetup = 0x82F303A0u;          // g_CurrentSetup: propdefs +0xC, pads +0x18, boundpads +0x1C
@@ -1139,6 +1141,7 @@ diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 +  int door_total = 0;            // frames spent at it in all
 +  int door_lost = 0;             // frames since `door` was last in the way
 +  int locked = 0;                // frames the game has held the controls
++  int ending = 0;                // frames the ending has gone on for
 +  Vec around;                    // where it last looked for a way round something, and how often
 +  int around_tries = 0;
 +  Vec anchor;                    // where it has been for `anchored` frames
@@ -2192,6 +2195,12 @@ diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 +    return;
 +  }
 +  bot.locked = 0;
++  if (LD32(b, kCameraMode) == kCameraEnding) {
++    // the ending plays on until somebody presses a button: see some of it, then press
++    if (++bot.ending > 300 && bot.press % 60 < 3) pad.buttons |= rex::input::X_INPUT_GAMEPAD_A;
++    return;
++  }
++  bot.ending = 0;
 +  if (!Alive(b, p)) {
 +    if (!bot.down) {
 +      const Vec at = LDV(b, LD32(b, p + kProp) + kPos);

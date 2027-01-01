@@ -49,5 +49,8 @@ mission). It applies after every
   Up to 0.2.29 they only set the main loop's next stage (0x82423DFC): the menus stayed on the last mission's report
   (screen 0xD), and when the new mission ended that screen used its folder (0x82F61048), freed since. That was the
   crash after Bunker 2 and after Depot (0x820EC288 from 0x820F9200). Only the bots could start a mission that way.
+- **The ending**: with its camera on (mode 7 at 0x82F1F920, set by the setup's script) the game doesn't say that it
+  holds the controls (0x82F1E70C), and some missions, like Depot, stay there until somebody presses a button. The bots
+  watch 5 seconds of it and press Cross.
 - **No vibration** (0x824083A4, where the game's `XInputSetState` calls the system): the motor speeds are zeroed for a
   controller a bot plays with, unless `ge_bots_vibration` is on. `ge_bots_still(port)` tells which those are.

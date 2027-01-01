@@ -299,8 +299,9 @@ numpy, `rsvg-convert` and the Inter font). Give it a screenshot to show behind t
 python3 tools/mkbanner.py --background my-4k-screenshot.png     # optionally --crop x0,y0,x1,y1 --focus 0.6
 ```
 
-For a tile of your own, put `icon0.png` (512x512), and optionally `pic0.dds` / `pic1.dds`, in `art/` (git ignores
-it); `build-ps5.sh` puts them in the app.
+For a tile of your own, put `icon0.png` (512x512), and optionally `pic0.dds` / `pic1.dds` (the home screen's background
+and the picture while it starts, 3840x2160 BC7) and `name.txt` (the name under the tile), in `art/` (git ignores it);
+`build-ps5.sh` puts them in the app.
 
 ### Making a release on GitHub
 

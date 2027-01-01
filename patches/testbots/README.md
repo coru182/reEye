@@ -51,6 +51,8 @@ mission). It applies after every
   crash after Bunker 2 and after Depot (0x820EC288 from 0x820F9200). Only the bots could start a mission that way.
 - **The ending**: with its camera on (mode 7 at 0x82F1F920, set by the setup's script) the game doesn't say that it
   holds the controls (0x82F1E70C), and some missions, like Depot, stay there until somebody presses a button. The bots
-  watch 5 seconds of it and press Cross.
+  watch 5 seconds of it and press Cross. When every step is done and there is no ending for 3 minutes (an objective was
+  lost, so the script waits for something that can't happen anymore), the mission is ended with the script's own
+  function (0x820AE4D0) and a `FORCED` line.
 - **No vibration** (0x824083A4, where the game's `XInputSetState` calls the system): the motor speeds are zeroed for a
   controller a bot plays with, unless `ge_bots_vibration` is on. `ge_bots_still(port)` tells which those are.

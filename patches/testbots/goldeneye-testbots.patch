@@ -791,7 +791,7 @@ diff -ruN a/src/ge_botplans.h b/src/ge_botplans.h
 diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 --- a/src/ge_bots.cpp
 +++ b/src/ge_bots.cpp
-@@ -0,0 +1,1650 @@
+@@ -0,0 +1,1664 @@
 +// reEye: test bots. Two bots play the campaign on their own, as players 1 and 2, so bugs can be watched for instead of
 +// played for. They walk (ge_botnav.h), open doors, shoot, pick up and use what each mission needs (ge_botplans.h) and
 +// go on with the next mission. Off until ge_bots says so, or both sticks are clicked for a second.
@@ -866,6 +866,7 @@ diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 +constexpr uint32_t kControlsLocked = 0x82F1E70Cu;
 +constexpr uint32_t kCameraMode = 0x82F1F920u;  // 7: the camera of a mission's ending, which waits for a button
 +constexpr uint32_t kCameraEnding = 7;
++constexpr int kIdleFrames = 180 * 60;
 +constexpr uint32_t kMainPad = 0x8272B3D8u;
 +constexpr uint32_t kGameMode = 0x8272B36Cu;       // 2 = multiplayer
 +constexpr uint32_t kSetup = 0x82F303A0u;          // g_CurrentSetup: propdefs +0xC, pads +0x18, boundpads +0x1C
@@ -1099,6 +1100,7 @@ diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 +  uint32_t started = 0;
 +  int forced = 0;                // what was done by force
 +  int status[10] = {};           // each objective, as last logged
++  int idle = 0;                  // frames since every step was done
 +  bool over = false;
 +};
 +Mission g_m;
@@ -2163,6 +2165,17 @@ diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 +  return false;
 +}
 +
++// every step done and no ending in sight, as when an objective was lost: ended here, as the scripts do it
++void EndIdle(uint8_t* b, int mode) {
++  const bool busy =
++      mode != 1 || !AllDone() || LD32(b, kCameraMode) == kCameraEnding || g_bots[0].human || g_bots[1].human;
++  g_m.idle = busy ? 0 : g_m.idle + 1;
++  if (g_m.idle != kIdleFrames) return;
++  ++g_m.forced;
++  REXKRNL_WARN("reEye bots: FORCED: every step is done and the mission goes on, ended");
++  Call(sub_820AE4D0);
++}
++
 +void Drive(uint8_t* b, int n) {
 +  Bot& bot = g_bots[n];
 +  const uint32_t p = Player(b, n);
@@ -2419,6 +2432,7 @@ diff -ruN a/src/ge_bots.cpp b/src/ge_bots.cpp
 +  for (int i = 0; i < 2; ++i)
 +    if (g_bots[i].on) Drive(b, i);
 +  Call(sub_820C9B40, cur);
++  EndIdle(b, mode);
 +}
 +}  // namespace
 +

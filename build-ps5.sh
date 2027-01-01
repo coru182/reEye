@@ -136,7 +136,9 @@ if has link; then
       for item in "${flags[@]}"; do [[ $item == --defsym=* ]] && { n=${item#--defsym=}; printf '%s;\n' "${n%%=*}"; }; done
       printf '*;};\n'; } > "$work/exports.map"
     # the game's objects and every static library CMake built (ReXGlue's modules and its third-party code)
-    mapfile -t game < <(find "$B/CMakeFiles" -path '*/ge.dir/*' -name '*.o')
+    # not an object whose source is gone: a build with the test bots leaves theirs behind
+    mapfile -t game < <(find "$B/CMakeFiles" -path '*/ge.dir/*' -name '*.o' | while read -r o; do
+        src=${o#*/ge.dir/}; src=${src%.o}; if [ -f "$GAME/$src" ] || [ -f "/$src" ]; then echo "$o"; fi; done)
     # newest first: the linker takes a symbol from the first archive that has it, so an older copy of a library (left
     # in the other folder by an earlier build layout) never wins over the one just built
     mapfile -t libs < <(find "$B" "$DEPS/rexglue/out/ps5-amd64" -name '*.a' -printf '%T@ %p\n' | sort -rn | cut -d' ' -f2-)

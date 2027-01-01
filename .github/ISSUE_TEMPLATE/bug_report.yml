@@ -12,7 +12,7 @@ body:
     attributes:
       label: reEye version / Versión de reEye
       description: On the main menu, under the highlighted entry / En el menú principal, debajo de la opción elegida
-      placeholder: "0.3.0"
+      placeholder: "0.3.1"
     validations:
       required: true
   - type: input

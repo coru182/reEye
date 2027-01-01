@@ -106,10 +106,16 @@ took 7 to 8 ms a frame at 4K):
   `REX_PHYS_HOST_OFFSET`), so every access goes through `GH(base, address)`. Without it the GPU-completion hook
   wrote the ring read pointer, and the watchdog its semaphore release, 4 KB away from the fence block the game and
   the GPU use (at 0xFFC9B000): the game never saw a frame finish and never showed one.
-- `src/ge_hooks.cpp`: on the PS5 the hooks wait ~3 s (not 80 ms) before forcing a frame through, and the watchdog ~3 s
+- `src/ge_hooks.cpp`: the hooks wait ~20 s (not 80 ms) before giving up on the GPU, and the watchdog ~3 s on the PS5
   (not 0.5 s) before releasing the GPU's semaphore. A shader compiles on the GPU thread for 150-220 ms there, several
   in a row on a new scene; counted as deadlocks, they made the game reuse command memory the GPU and the render
   worker had not processed yet (an empty resolve, then a call to 0 in sub_821A4750), or skip frames (black screen).
+- `src/ge_hooks.cpp`: **the picture froze while the game went on** (`ge_dbg_now`, in Direct3D's wait for the GPU,
+  sub_82198C28). Giving up sets bit 2 of the device's byte +0x2ABD, Direct3D's "the GPU has hung": nothing is drawn
+  from then on, and the game never clears it. The time waited was counted from a timer that only a wait seen finished
+  by the hook stopped. A wait that ended between two polls left it running, so a wait of microseconds, seconds later,
+  counted as a stall. The time is now the wait's own, from the start the game keeps in its record (+0x14, written by
+  sub_82198A90). In the log it was `GEWATCHDOG STALL` with `skipbit=2` and the ring drained.
 - `src/ge_hooks.cpp`: `ge_look_upright` (default true) sets Look Up/Down to Upright, bit 0x8 of the settings word at
   `[0x83088228] + 0x298` (the mousehook's `LookUpright`, "non-inverted"). Set when the settings appear or are
   rewritten as a whole (other bits change), and once at the first mission; a change of that bit alone is the player

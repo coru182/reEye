@@ -61,6 +61,7 @@ extern "C" int reeye_heapcheck_stats(uint64_t* allocations, uint64_t* scans, uin
 // this build's ID (build-ps5.sh writes it: commit and time), in the log and crash.txt
 extern "C" const char reeye_build_id[];
 extern "C" const char reeye_version[];
+extern "C" int sceSystemServiceHideSplashScreen(void);
 extern "C" int sceKernelSendNotificationRequest(int device, void* request, size_t size, int blocking);
 // a PS5 notification (src/ge_release.cpp too, when game files are missing)
 extern "C" void reeye_notify(const char* text) {
@@ -126,11 +127,20 @@ class PS5Window final : public Window {
     if (context.window() == this) context.SetWindow(nullptr);
   }
 
+  // With a pic1.dds the console shows it over the app until the app asks it not to: once there is a picture under it
+  void HideSplash() {
+    if (splash_tries_ == 0) return;
+    const int result = sceSystemServiceHideSplashScreen();
+    splash_tries_ = result == 0 ? 0 : splash_tries_ - 1;
+    if (splash_tries_ == 0) REXLOG_INFO("reEye: start-up picture hidden ({:#x})", uint32_t(result));
+  }
+
   // From the UI loop: paint when the presenter has asked for it
   void PaintIfRequested() {
     if (paint_requested_.exchange(false)) {
       OnPaint(true);
       paints_++;
+      HideSplash();
     }
   }
   uint32_t TakePaints() { return paints_.exchange(0); }
@@ -171,6 +181,7 @@ class PS5Window final : public Window {
  private:
   std::atomic<bool> paint_requested_{false};
   std::atomic<uint32_t> paints_{0};
+  int splash_tries_ = 60;
 };
 
 void PS5WindowedAppContext::RunMainLoop() {

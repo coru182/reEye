@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+- **The picture no longer freezes while the game goes on.** At any moment in a mission the picture could stop for good,
+  with the sound and the controls still working. The game gave up on the graphics chip after counting a pause between
+  two waits as one long wait. It now counts each wait on its own.
+- A build of your own can have its own name (`art/name.txt`) and start-up picture (`art/pic1.dds`).
+
 ## 0.3.0
 
 The first release for everyone.

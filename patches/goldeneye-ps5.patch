@@ -1,3 +1,5 @@
+diff --git a/src/ge_hooks.cpp b/src/ge_hooks.cpp
+index 38a8413..0c6c292 100644
 --- a/src/ge_hooks.cpp
 +++ b/src/ge_hooks.cpp
 @@ -25,6 +25,7 @@
@@ -35,7 +37,7 @@
  #include <string>
  
  namespace ge {
-@@ -42,6 +63,10 @@
+@@ -42,6 +63,10 @@ namespace ge {
  // the current process down. Launching a second instance of a running exe is fine
  // on Windows -- the image file is opened share-read.
  void LaunchSelfDetached() {
@@ -46,7 +48,7 @@
    wchar_t exe_path[MAX_PATH];
    DWORD n = GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
    if (n == 0 || n >= MAX_PATH) {
-@@ -53,6 +78,7 @@
+@@ -53,6 +78,7 @@ void LaunchSelfDetached() {
    std::wstring workdir = (slash == std::wstring::npos) ? std::wstring() : full.substr(0, slash);
    ShellExecuteW(nullptr, L"open", exe_path, nullptr,
                  workdir.empty() ? nullptr : workdir.c_str(), SW_SHOWNORMAL);
@@ -54,7 +56,7 @@
  }
  }  // namespace ge
  
-@@ -91,32 +117,47 @@
+@@ -91,32 +117,48 @@ inline rex::graphics::GraphicsSystem* ge_gs() {
  }  // namespace
  
  namespace {
@@ -62,15 +64,16 @@
 +// (the PS5, and Windows: rex::memory::detail::PhysicalHostOffset), as the recompiled code does (REX_PHYS_HOST_OFFSET).
 +// Without it these hooks read and wrote 4 KB away from the game and the GPU in that range (the GPU fence block).
 +inline uint8_t* GH(uint8_t* b, uint32_t ga) { return b + ga + rex::memory::detail::PhysicalHostOffset(ga); }
-+// reEye: how long a frame may wait for the GPU before the hooks force it through. On the PS5 a shader compiles on the
-+// GPU thread for 150-220 ms (RADV), several in a row on a new scene, and the 80 ms / 0.5 s of the PC build counted
-+// those as deadlocks: the frame was forced complete, the game reused command memory the GPU and the render worker
-+// had not processed (an empty resolve and a call to 0 in sub_821A4750), or skipped it (black frames). ~3 s here.
++// reEye: how long one wait for the GPU may last before the hooks give up on it, ~20 s. Giving up sets the device's "the
++// GPU has hung" bit, which the game never clears: the picture stays frozen and the game goes on. So it is only for a
++// GPU that is really gone. A late frame is waited for: it used to be forced through after 80 ms on a PC and 3 s on the
++// PS5, where a shader compiles on the GPU thread for 150-220 ms (RADV), several in a row on a new scene, and the game
++// then reused command memory the GPU and the render worker had not processed (an empty resolve and a call to 0 in
++// sub_821A4750).
++constexpr uint32_t kGeWaitTicks = 1000000000u;  // @49.875MHz
 +#if REX_PLATFORM_PS5
-+constexpr uint32_t kGeWaitTicks = 150000000u;  // ~3 s @49.875MHz before the skip bit
 +constexpr uint32_t kGeRecoverPeriods = 12;     // 250 ms watchdog periods (~3 s) before releasing the CP semaphore
 +#else
-+constexpr uint32_t kGeWaitTicks = 4000000u;    // ~80ms @49.875MHz
 +constexpr uint32_t kGeRecoverPeriods = 2;
 +#endif
  inline void getcb(PPCContext*& ctx, uint8_t*& base) {
@@ -109,7 +112,7 @@
  }
  }  // namespace
  
-@@ -165,7 +206,7 @@
+@@ -165,7 +207,7 @@ void ge_watchdog_thread() {
        // release the CP). The render is parked waiting on GPU completion ->
        // deadlock. Write 0 to release the CP: it drains the buffer, delivers the
        // completion, the render resumes. Memory-only, no interrupt (safe).
@@ -118,7 +121,7 @@
          ST32(base, idblk, 0u);  // release the CP's WAIT_REG_MEM semaphore
          if (!recover_fired) {
            recover_fired = true;
-@@ -177,7 +218,7 @@
+@@ -177,7 +219,7 @@ void ge_watchdog_thread() {
          uint32_t presented = dev ? LD32(base, dev + 16552) : 0;
          uint32_t target = dev ? LD32(base, dev + 10908) : 0;
          uint32_t completed = idblk ? LD32(base, idblk + 0) : 0;
@@ -127,7 +130,7 @@
          REXKRNL_INFO(
              "GEWATCHDOG STALL: ring rpi={:#x} wpi={:#x} [{}] | present#={} (+{}/stall) | "
              "dbgnow_polls={} (+{}/stall) | submit={} completed={} target={} presented={} skipbit={} "
-@@ -205,8 +246,8 @@
+@@ -205,8 +247,8 @@ void ge_watchdog_thread() {
            uint32_t f22276 = LD32(base, dev + 22276u);
            uint32_t f21604 = LD32(base, dev + 21604u);
            uint32_t f21600 = LD32(base, dev + 21600u);
@@ -138,7 +141,7 @@
            REXKRNL_INFO(
                "GEWATCHDOG -> devflags +21516(VdSwap-skip if !=0)={:#x} | +22280&4(gpu-wait)={} | "
                "+22276={:#x} | +21604={} +21600={} (ring) | +10941={:#x} +10943={:#x}",
-@@ -257,7 +298,7 @@
+@@ -257,7 +299,7 @@ void ge_watchdog_thread() {
              {
                uint32_t sp = c->r1.u32;
                if (sp >= 0x10000u && sp < 0xC0000000u) {
@@ -147,7 +150,7 @@
                  MEMORY_BASIC_INFORMATION mbi;
                  if (VirtualQuery(hsp, &mbi, sizeof(mbi)) == sizeof(mbi) &&
                      mbi.State == MEM_COMMIT &&
-@@ -350,7 +391,7 @@
+@@ -350,7 +392,7 @@ void ge_watchdog_thread() {
                    char fb[620];
                    int fo = std::snprintf(fb, sizeof(fb), "lr=%x | ", pc);
                    if (sp >= 0x10000u && sp < 0xC0000000u) {
@@ -156,19 +159,39 @@
                      MEMORY_BASIC_INFORMATION mbi;
                      if (VirtualQuery(hsp, &mbi, sizeof(mbi)) == sizeof(mbi) &&
                          mbi.State == MEM_COMMIT) {
-@@ -478,9 +519,9 @@
-   static thread_local bool s_waiting = false;
+@@ -474,13 +516,17 @@ void ge_dbg_now(PPCRegister& r9, PPCRegister& r30) {
+   // stops blocking on a GPU completion the CP cannot deliver -- breaking the
+   // spinlock cascade / freeze. The game re-clears it on its own next frame, so
+   // this stays a one-shot "proceed past this stall", not a permanent skip.
+-  static thread_local uint32_t s_wait_start = 0;
+-  static thread_local bool s_waiting = false;
++  //
++  // reEye: the game does NOT clear it, so the skip is permanent: see kGeWaitTicks. And the time waited is this wait's
++  // own, from the start the game keeps in the wait's record (sub_82198A90 puts the timebase at +0x14). It was a
++  // per-thread timer that only a poll with the frame drawn stopped: a wait that ended between two polls left it
++  // running, and the next wait, seconds later and microseconds long, counted as a stall. That froze the picture with
++  // the game, its sound and its controls still going.
    if (!drawn) {
-     if (!s_waiting) { s_waiting = true; s_wait_start = t; }
+-    if (!s_waiting) { s_waiting = true; s_wait_start = t; }
 -    else if ((uint32_t)(t - s_wait_start) > 4000000u) {  // ~80ms @49.875MHz
-+    else if ((uint32_t)(t - s_wait_start) > kGeWaitTicks) {  // ~80ms @49.875MHz (PC), ~3 s (PS5)
++    if (ws && (uint32_t)(t - LD32(base, ws + 0x14)) > kGeWaitTicks) {
        drawn = true;
 -      if (dev) base[dev + 10941u] |= 0x02u;   // stalled: skip this GPU wait
 +      if (dev) *GH(base, dev + 10941u) |= 0x02u;   // stalled: skip this GPU wait
++      REXKRNL_ERROR("reEye: the GPU has not finished a frame in 20 s; the picture stops here");
      }
      // The six GPU-completion waits poll this routine in a TIGHT busy spin. With
      // dozens of guest threads that oversubscribes the cores and starves the
-@@ -534,7 +575,7 @@
+@@ -490,8 +536,6 @@ void ge_dbg_now(PPCRegister& r9, PPCRegister& r30) {
+     // keeps running on its own core). Yield here while still waiting so the CP
+     // worker reliably gets CPU and can finish the frame.
+     if (!drawn) std::this_thread::yield();
+-  } else {
+-    s_waiting = false;
+   }
+ 
+   if (dev && idblk && idblk < 0xFFFFFFFEu && drawn) {
+@@ -534,7 +578,7 @@ void ge_hook_830E0670(PPCRegister& r3, PPCRegister& r11, PPCRegister& r28) {
    PPCContext* ctx; uint8_t* base; getcb(ctx, base);
    r11.u32 = r3.u32 ^ 0x2Bu;
    r28.u32 = 0x82420000u;
@@ -177,7 +200,7 @@
    r28.u32 = 0x82420239u;
    r11.u32 = 0x82000000u;
    ge_cont_8209F5F4(*ctx, base);
-@@ -687,6 +728,9 @@
+@@ -687,6 +731,9 @@ void ge_hook_830E0750(PPCRegister& r7, PPCRegister& r8, PPCRegister& r11,
  // user-facing sensitivity multiplier is ge_mouse_sens (defined below).
  REXCVAR_DEFINE_BOOL(ge_invert_x, false, "Input", "Invert mouse X (horizontal) look");
  REXCVAR_DEFINE_BOOL(ge_invert_y, false, "Input", "Invert mouse Y (vertical) look");
@@ -187,7 +210,7 @@
  REXCVAR_DEFINE_BOOL(ge_disable_autoaim, true, "Input",
                      "Disable auto-aim and look-ahead while mouse-look is on");
  REXCVAR_DEFINE_DOUBLE(ge_menu_sensitivity, 1.0, "Input",
-@@ -711,6 +755,7 @@
+@@ -711,6 +758,7 @@ std::atomic<bool> g_mouselook_suppressed{false};  // set true while the pause me
  // act on the game/menu -- the menu only listens for the capture.
  std::atomic<bool> g_rebind_capturing{false};
  
@@ -195,7 +218,7 @@
  // Cursor-capture state (touched from the mouse thread + SetMouselookSuppressed).
  HWND g_game_hwnd = nullptr;
  HCURSOR g_arrow_cursor = nullptr;
-@@ -851,6 +896,16 @@
+@@ -851,6 +899,16 @@ void ge_start_mouse_once() {
    }
  }
  
@@ -212,7 +235,7 @@
  int ge_take_mouse_dx() { return g_mouse_dx.exchange(0, std::memory_order_relaxed); }
  int ge_take_mouse_dy() { return g_mouse_dy.exchange(0, std::memory_order_relaxed); }
  }  // namespace
-@@ -910,6 +965,7 @@
+@@ -910,6 +968,7 @@ constexpr uint32_t GE_OFF_GUN_Y     = 0x10C0u;      // gun Y
  constexpr uint32_t GE_OFF_AIM_MODE  = 0x22Cu;       // aim-mode (1 = aiming)
  constexpr uint32_t GE_OFF_AIM_MULT  = 0x11ACu;      // aim-turn multiplier (slows when zoomed)
  enum GESettingFlag {
@@ -220,7 +243,7 @@
    GE_SET_AutoAim   = 0x10,
    GE_SET_LookAhead = 0x80,
  };
-@@ -1181,6 +1237,43 @@
+@@ -1181,6 +1240,43 @@ REXCVAR_DEFINE_STRING(ge_key_look_right, "", "Input/Keybinds", "Look right (righ
  void ge_mouse_camera(uint8_t* base);  // defined above
  void ge_apply_ce_data_patches(uint8_t* base);  // ge_ce_patches.cpp
  
@@ -264,7 +287,7 @@
  void ge_inject_keyboard(PPCRegister& /*r11*/) {
    PPCContext* ctx; uint8_t* base; getcb(ctx, base); (void)ctx;
  
-@@ -1194,13 +1287,15 @@
+@@ -1194,13 +1290,15 @@ void ge_inject_keyboard(PPCRegister& /*r11*/) {
      REXKRNL_INFO("GECE community data bug-fixes applied");
    }
  
@@ -282,7 +305,7 @@
      ST16(base, GE_PAD0 + 4, 0);   // LX
      ST16(base, GE_PAD0 + 6, 0);   // LY
      ST16(base, GE_PAD0 + 8, 0);   // RX
-@@ -1233,8 +1328,8 @@
+@@ -1233,8 +1331,8 @@ void ge_inject_keyboard(PPCRegister& /*r11*/) {
    if (ge_key_down("ge_key_back")) add |= BTN_BACK;
    if (add) ST16(base, GE_PAD0 + 0, LD16(base, GE_PAD0 + 0) | add);
  
@@ -293,7 +316,7 @@
  
    int16_t lx = 0, ly = 0;
    if (ge_key_down("ge_key_mv_left")) lx = -32767;
-@@ -1316,7 +1411,7 @@
+@@ -1316,7 +1414,7 @@ namespace { constexpr uint32_t GE_NET_FLAG = 0x830CAEA0u; }  // byte: !=0 = netw
  // auto-close. Outside a session, keep the loaded value.
  void ge_ce_mp_door(PPCRegister& r11) {
    PPCContext* ctx; uint8_t* base; getcb(ctx, base); (void)ctx;
@@ -302,7 +325,7 @@
  }
  
  // disable_player_collisions_for_network_mp @0x820CDFA4 (replaces `bl sub_820B3E90`,
-@@ -1325,7 +1420,7 @@
+@@ -1325,7 +1423,7 @@ void ge_ce_mp_door(PPCRegister& r11) {
  // from the enclosing function in both cases, so return=true.
  void ge_ce_mp_collision() {
    PPCContext* ctx; uint8_t* base; getcb(ctx, base);
@@ -311,7 +334,7 @@
  }
  
  // fix_golden_gun_respawn_visiblity_flag @0x820CF940 (replaces cmpwi/bne): keep
-@@ -1359,7 +1454,7 @@
+@@ -1359,7 +1457,7 @@ bool ge_ce_p2_fog(PPCRegister& r3) {
  void ge_ce_armor_fix(PPCRegister& r30) {
    PPCContext* ctx; uint8_t* base; getcb(ctx, base); (void)ctx;
    const uint32_t prop = r30.u32;
@@ -320,7 +343,7 @@
    const float f50 = LDF32(base, 0x82000B90u);
    const float f1000 = LDF32(base, 0x8200371Cu);
    float nearest = LDF32(base, 0x82003F0Cu);  // 1,000,000
-@@ -1506,8 +1601,8 @@
+@@ -1506,8 +1604,8 @@ void ge_ce_gasp() {
    }
    if (model != 0) {                                          // remote player damaged
      ST32(base, 0x824203ACu, 1u);                             // not your death
@@ -331,7 +354,7 @@
      ctx->r5.u32 = 0;
      uint32_t arghid;
      if (gender == 0u) {                                      // female
-@@ -1557,11 +1652,11 @@
+@@ -1557,11 +1655,11 @@ void ge_ce_killtune_float(PPCRegister& r11, PPCRegister& f1) {
  // byte = settings+0x295, fx vol = settings+0x294. All use jump_address = site+4.
  void ge_ce_watch_music_read(PPCRegister& r3) {
    PPCContext* ctx; uint8_t* base; getcb(ctx, base); (void)ctx;
